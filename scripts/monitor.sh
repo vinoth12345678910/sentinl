@@ -42,16 +42,19 @@ recovered_crash() {
     out=$(docker events --since "$since" --until "$(( $(date +%s) + 1 ))" --filter "container=$ACTIVE_CONTAINER" --filter event=die --filter event=oom \
           --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}} {{index .Actor.Attributes "exitCode"}}' 2>/dev/null || true)
     echo "$(( $(date +%s) * 1000000000 + 999999999 ))" > "$LAST_EVENT_FILE"
-    local found=""
+    # one line per crash, so every crash gets its own autopsy. An OOM kill produces an "oom" event AND a "die" with 137: count it once.
+    local oom=0 any=1 deaths=""
     while read -r t action id code; do
         [ -n "${t:-}" ] || continue
         [ "$t" -gt "$last_nano" ] 2>/dev/null || continue
         [ "$id" = "$cid" ] || continue
-        if [ "$action" = "oom" ]; then echo "oom 137"; return 0; fi
-        if [ "$action" = "die" ] && [ "${code:-0}" != "0" ] && [ "${code:-0}" != "143" ]; then found="exit_code $code"; fi
+        if [ "$action" = "oom" ]; then oom=$((oom + 1)); echo "oom 137"; any=0; continue; fi
+        if [ "$action" = "die" ] && [ "${code:-0}" != "0" ] && [ "${code:-0}" != "143" ]; then
+            if [ "$code" = "137" ] && [ "$oom" -gt 0 ]; then oom=$((oom - 1)); continue; fi
+            echo "exit_code $code"; any=0
+        fi
     done <<< "$out"
-    [ -n "$found" ] && { echo "$found"; return 0; }
-    return 1
+    return $any
 }
 
 report_crash() {
@@ -123,9 +126,13 @@ do
             echo "$STREAK" > "$HEALTHY_STREAK_FILE"
             # healthy NOW, but did it crash and get restarted by Docker since the last look? Record it (no rollback)
             if RECOVERED=$(recovered_crash); then
-                read -r R_REASON R_CODE <<< "$RECOVERED"
-                log_warn "Crash since the last check ($R_REASON, exit $R_CODE): Docker restarted the app; recording it"
-                if [ "$R_REASON" = "oom" ]; then report_crash "oom" "$R_CODE" "true" "true" || true; else report_crash "exit_code" "$R_CODE" "false" "true" || true; fi
+                N=0
+                while read -r R_REASON R_CODE; do
+                    [ -n "${R_REASON:-}" ] || continue
+                    N=$((N + 1)); [ "$N" -le 10 ] || break
+                    log_warn "Crash since the last check ($R_REASON, exit $R_CODE): Docker restarted the app; recording it"
+                    if [ "$R_REASON" = "oom" ]; then report_crash "oom" "$R_CODE" "true" "true" || true; else report_crash "exit_code" "$R_CODE" "false" "true" || true; fi
+                done <<< "$RECOVERED"
             fi
         else
             echo "0" > "$HEALTHY_STREAK_FILE"
