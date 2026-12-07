@@ -26,6 +26,7 @@ mkdir -p "$MONITOR_DIR"
 
 report_crash() {
     local reason="$1" exit_code="$2" oom_killed="$3"
+    load_api_key || true   # the server may have created the key after this monitor started
     if [ -n "${BACKEND_URL:-}" ] && [ -n "${SENTINEL_API_KEY:-}" ]; then
         local payload="{\"reason\":\"$reason\",\"exit_code\":$exit_code,\"oom_killed\":$oom_killed}"
         local code

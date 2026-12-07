@@ -54,6 +54,7 @@ run node test/unit/github_flow.test.js
 run node test/unit/central_account.test.js
 run node desktop/test/instances.test.js
 run node test/unit/nginx_reconcile.test.js
+run bash test/unit/api_key_for_scripts.test.sh
 run bash test/unit/package.test.sh
 run bash test/unit/fork_source.test.sh
 run node test/unit/preview_isolation.test.js
