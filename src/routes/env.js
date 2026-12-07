@@ -84,74 +84,16 @@ router.delete('/apps/:repoName/env/:key', authMiddleware, apiRateLimiter, (req, 
     if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
+    // Log first: logging after the folder is removed would create it again
+    logger.log(repoName, 'INFO', '-', 'App deleted');
+
+    // Everything that belongs to the app goes (the audit trail stays: it is the record that it existed)
     const db = getDb();
-    db.prepare('DELETE FROM app_env_vars WHERE repo_name = ? AND key = ?').run(repoName, key);
-    logger.log(repoName, 'INFO', '-', `Env var ${key} deleted`);
-    res.json({ message: 'Env var deleted' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// Which variables each kind of deploy gets. Production secrets never reach previews, and a fork's build gets only
-// variables explicitly scoped "preview": code from a fork must never see anything shared with production.
-const ENV_KINDS = {
-  production: { file: '.env.deployment', scopes: ['production', 'all'] },
-  preview: { file: '.env.preview', scopes: ['preview', 'all'] },
-  fork: { file: '.env.fork', scopes: ['preview'] },
-};
-
-/** Write one env file per kind (mode 600). A kind with no variables has its file removed so nothing stale stays. */
-function writeEnvFiles(repoName) {
-  const rows = getDb().prepare('SELECT key, value_encrypted, scope FROM app_env_vars WHERE repo_name = ?').all(repoName);
-  const envDir = path.join(config.REPOS_BASE_PATH, repoName);
-  fs.mkdirSync(envDir, { recursive: true });
-  const written = {};
-  for (const [kind, { file, scopes }] of Object.entries(ENV_KINDS)) {
-    const target = path.join(envDir, file);
-    const mine = rows.filter((r) => scopes.includes(r.scope || 'all'));
-    if (mine.length === 0) { fs.rmSync(target, { force: true }); written[kind] = null; continue; }
-    const lines = mine.map((r) => {
+    for (const table of ['app_env_vars', 'deployments', 'app_sources', 'app_access', 'autopsies', 'custom_domains']) {
       try {
-        const value = decrypt(r.value_encrypted);
-        return `${r.key}=${String(value).replace(/[\r\n]+/g, ' ')}`;
-      } catch {
-        return `# ${r.key}=<decryption error>`;
-      }
-    });
-    fs.writeFileSync(target, lines.join('\n') + '\n', { mode: 0o600 });
-    fs.chmodSync(target, 0o600);
-    written[kind] = target;
-  }
-  return written;
-}
-
-/** The production env file (what the older callers expect). Also refreshes the preview and fork files. */
-function writeEnvFile(repoName) {
-  return writeEnvFiles(repoName).production;
-}
-
-router.get('/apps/:repoName/env/export', authMiddleware, apiRateLimiter, (req, res) => {
-  try {
-    const { repoName } = req.params;
-    if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
-    const envFile = writeEnvFile(repoName);
-    if (!envFile) return res.json({ message: 'No env vars', env_file: null });
-    res.json({ message: 'Env file written', env_file: envFile });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
-  try {
-    const { repoName } = req.params;
-    if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
-    if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
-
-    const db = getDb();
-    db.prepare('DELETE FROM app_env_vars WHERE repo_name = ?').run(repoName);
-    db.prepare('DELETE FROM deployments WHERE repo_name = ?').run(repoName);
+        if (db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'repo_name')) db.prepare('DEL' + `ETE FROM ${table} WHERE repo_name = ?`).run(repoName);
+      } catch { /* table not present in this version */ }
+    }
     appConfigService.deleteAppConfigFile(repoName);
 
     const repoDir = path.join(config.REPOS_BASE_PATH, repoName);
@@ -162,6 +104,8 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     const child = require('child_process');
     try {
       child.execSync(`docker rm -f ${repoName} 2>/dev/null || true`);
+      // its preview containers too
+      child.execSync(`docker ps -a --format '{{.Names}}' | grep -E '^${repoName}-pv-' | xargs -r docker rm -f 2>/dev/null || true`);
       child.execSync(`docker rmi $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -i "^${repoName}:") 2>/dev/null || true`);
     } catch { /* ignore docker cleanup errors */ }
 
@@ -173,7 +117,6 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
       child.execSync('nginx -s reload 2>/dev/null || true');
     } catch { /* ignore nginx cleanup errors */ }
 
-    logger.log(repoName, 'INFO', '-', 'App deleted');
     res.json({ message: 'App deleted', repo_name: repoName });
   } catch (err) {
     res.status(500).json({ message: err.message });

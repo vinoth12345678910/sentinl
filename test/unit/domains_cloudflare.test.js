@@ -279,6 +279,11 @@ t('changing an app\'s domain or registering a preview updates the routes by itse
   assert.strictEqual(pv, 200);
   assert(await waitFor(() => putCalls().length > n2), 'no route push after registering a preview');
   assert(hostsOf().includes('feature--api.apps.mycompany.com'));
+  // no base domain / no address: a preview is still recorded with its PORT, and a branch with a slash works when URL-encoded
+  assert.strictEqual(await status('PUT', '/apps/api/previews/feature%2Fno-domain', { as: people.olivia, body: { host_port: 4402, domain: '', deployment_id: 'd3' } }), 200);
+  const cfgNoDomain = (await j(await call('GET', '/apps/api', { as: people.olivia }))).body;
+  assert.strictEqual(cfgNoDomain.previews['feature/no-domain'].host_port, 4402);
+  assert.strictEqual(cfgNoDomain.previews['feature/no-domain'].domain, null);
   assert.strictEqual(await status('PUT', '/apps/api/previews/bad', { as: people.olivia, body: { host_port: 'x', domain: 'ok.apps.mycompany.com', deployment_id: 'd' } }), 400);
   assert.strictEqual(await status('PUT', '/apps/api/previews/bad', { as: people.olivia, body: { host_port: 4401, domain: 'a b;c', deployment_id: 'd' } }), 400);
 });

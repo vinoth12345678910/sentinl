@@ -313,7 +313,8 @@ sys.stdout.write(json.dumps({
 }))
 " 2>/dev/null || echo "")
         if [ -n "$PREVIEW_DATA" ]; then
-            curl -s -o /dev/null -X PUT "$BACKEND_URL/apps/$REPO_NAME/previews/$BRANCH" \
+            ENC_BRANCH=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$BRANCH")
+            curl -s -o /dev/null -X PUT "$BACKEND_URL/apps/$REPO_NAME/previews/$ENC_BRANCH" \
                 -H "Content-Type: application/json" \
                 -H "x-api-key: $SENTINEL_API_KEY" \
                 -d "$PREVIEW_DATA" || log_warn "Failed to register preview with backend"
@@ -339,6 +340,17 @@ sys.stdout.write(json.dumps({
     fi
 elif [ "$ROUTING_MODE" = "none" ]; then
     log_info "Deployment healthy; no domain configured"
+    if [ "$IS_PREVIEW" = true ]; then
+        # no address to give it, but its PORT must still be recorded so the preview can be found (and cleaned up later)
+        PREVIEW_DATA=$(export BRANCH HOST_PORT DEPLOYMENT_ID; python3 -c "
+import os,json,sys
+sys.stdout.write(json.dumps({'preview_branch': os.environ['BRANCH'], 'host_port': int(os.environ['HOST_PORT']), 'domain': '', 'deployment_id': os.environ['DEPLOYMENT_ID']}))
+" 2>/dev/null || echo "")
+        ENC_BRANCH=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$BRANCH")
+        [ -n "$PREVIEW_DATA" ] && curl -s -o /dev/null -X PUT "$BACKEND_URL/apps/$REPO_NAME/previews/$ENC_BRANCH" \
+            -H "Content-Type: application/json" -H "x-api-key: $SENTINEL_API_KEY" -d "$PREVIEW_DATA" || log_warn "Failed to register preview with backend"
+        log_info "Preview $BRANCH is on port $HOST_PORT"
+    fi
 else
     log_warn "Nginx config generation failed — deployment still healthy but may not be accessible via domain"
 fi

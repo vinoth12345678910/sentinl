@@ -102,6 +102,11 @@ t('POST rollback link starts a rollback to exactly that version', async () => {
   assert.ok(calls[0].startsWith('target=[myapp:deploy-myapp-1]'), calls[0]);
   assert.ok(calls[0].includes('http://localhost:8080/health 8080 3000'), calls[0]);
 });
+t('a signed rollback link works ONCE: the second use is refused (410), a read-only GET still works', async () => {
+  const again = await api('POST', `/rollback-links/${goodToken}`, { auth: false });
+  assert.strictEqual(again.status, 410, 'a used link must not roll back again');
+  assert.strictEqual((await api('GET', `/rollback-links/${goodToken}`, { auth: false })).status, 200, 'viewing the link stays harmless');
+});
 t('per-deployment rollback route now passes the chosen version to the script', async () => {
   const r = await api('POST', '/apps/myapp/deployments/deploy-myapp-1/rollback');
   assert.strictEqual(r.status, 200, JSON.stringify(r.body));

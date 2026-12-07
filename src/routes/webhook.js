@@ -97,9 +97,11 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       const prev = app.previews[previewKey];
       logger.log(appName, 'INFO', '-', `Cleaning up preview for ${previewKey} (port ${prev.host_port})`);
       // Remove nginx config
-      const nginxFile = `sentinel-${prev.domain.replace(/[^a-zA-Z0-9-]/g, '-')}.conf`;
-      require('child_process').exec(`rm -f /etc/nginx/sites-available/${nginxFile} /etc/nginx/sites-enabled/${nginxFile}`);
-      require('child_process').exec('nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true');
+      if (prev.domain) {
+        const nginxFile = `sentinel-${prev.domain.replace(/[^a-zA-Z0-9-]/g, '-')}.conf`;
+        require('child_process').exec(`rm -f /etc/nginx/sites-available/${nginxFile} /etc/nginx/sites-enabled/${nginxFile}`);
+        require('child_process').exec('nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true');
+      }
       // Remove preview from app config (the container was removed above)
       const previews = app.previews || {};
       delete previews[previewKey];
