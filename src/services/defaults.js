@@ -7,6 +7,8 @@
 //      SAFE_ROLLOUT=1   a new version must pass health checks before it replaces the live one
 //      AUDIT_CHAIN=1    tamper-evident audit log
 //      GUARD_MODE=block a commit with a leaked secret (or no Dockerfile) does not deploy
+//      GUARD_ENV_DRIFT=1 warn about environment variables the code reads that are not set (local check, advisory only)
+//    (GUARD_CVE=1, which asks osv.dev about your dependencies, stays opt-in: it sends package names and versions off the server.)
 //    To opt out, set the variable yourself (for example SAFE_ROLLOUT=0 or GUARD_MODE=warn).
 //
 // Every child process (pipeline scripts) inherits these through process.env.
@@ -18,7 +20,7 @@ const path = require('path');
 // SENTINEL_API_KEY (the pipeline's key) and GITHUB_WEBHOOK_SECRET are required to start; generating them here means a
 // fresh install (Docker, npm) needs no configuration at all. The operator's own values always win.
 const GENERATED_SECRETS = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY', 'SENTINEL_API_KEY', 'GITHUB_WEBHOOK_SECRET'];
-const SAFE_DEFAULTS = { SAFE_ROLLOUT: '1', AUDIT_CHAIN: '1', GUARD_MODE: 'block' };
+const SAFE_DEFAULTS = { SAFE_ROLLOUT: '1', AUDIT_CHAIN: '1', GUARD_MODE: 'block', GUARD_ENV_DRIFT: '1' };
 
 function secretsFile(dataPath) { return path.join(dataPath, 'secrets.json'); }
 

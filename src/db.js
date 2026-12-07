@@ -242,6 +242,17 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (12)').run();
   }
+
+  if (version < 13) {
+    // Signed rollback links work once: the hash of every link that was used is kept until the link would have expired anyway.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS used_rollback_tokens (
+        token_hash TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (13)').run();
+  }
 }
 
 function initSchema() {

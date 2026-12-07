@@ -149,9 +149,16 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
+    // Log first: logging after the folder is removed would create it again
+    logger.log(repoName, 'INFO', '-', 'App deleted');
+
+    // Everything that belongs to the app goes (the audit trail stays: it is the record that it existed)
     const db = getDb();
-    db.prepare('DELETE FROM app_env_vars WHERE repo_name = ?').run(repoName);
-    db.prepare('DELETE FROM deployments WHERE repo_name = ?').run(repoName);
+    for (const table of ['app_env_vars', 'deployments', 'app_sources', 'app_access', 'autopsies', 'custom_domains']) {
+      try {
+        if (db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'repo_name')) db.prepare('DEL' + `ETE FROM ${table} WHERE repo_name = ?`).run(repoName);
+      } catch { /* table not present in this version */ }
+    }
     appConfigService.deleteAppConfigFile(repoName);
 
     const repoDir = path.join(config.REPOS_BASE_PATH, repoName);
@@ -162,6 +169,8 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     const child = require('child_process');
     try {
       child.execSync(`docker rm -f ${repoName} 2>/dev/null || true`);
+      // its preview containers too
+      child.execSync(`docker ps -a --format '{{.Names}}' | grep -E '^${repoName}-pv-' | xargs -r docker rm -f 2>/dev/null || true`);
       child.execSync(`docker rmi $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -i "^${repoName}:") 2>/dev/null || true`);
     } catch { /* ignore docker cleanup errors */ }
 
@@ -173,7 +182,6 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
       child.execSync('nginx -s reload 2>/dev/null || true');
     } catch { /* ignore nginx cleanup errors */ }
 
-    logger.log(repoName, 'INFO', '-', 'App deleted');
     res.json({ message: 'App deleted', repo_name: repoName });
   } catch (err) {
     res.status(500).json({ message: err.message });

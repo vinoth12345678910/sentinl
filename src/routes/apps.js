@@ -185,11 +185,12 @@ router.put('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter, (
     return res.status(400).json({ message: 'Invalid repository name' });
   }
 
-  if (!branch || !host_port || !domain || !deployment_id) {
-    return res.status(400).json({ message: 'Missing required fields: host_port, domain, deployment_id' });
+  if (!branch || !host_port || !deployment_id) {
+    return res.status(400).json({ message: 'Missing required fields: host_port, deployment_id' });
   }
-  const cleanPreviewDomain = require('../services/settingsService').cleanDomain(domain);
-  if (!cleanPreviewDomain) return res.status(400).json({ message: 'Invalid preview domain' });
+  // The domain is optional: without a base domain a preview has only a port
+  const cleanPreviewDomain = domain ? require('../services/settingsService').cleanDomain(domain) : null;
+  if (domain && !cleanPreviewDomain) return res.status(400).json({ message: 'Invalid preview domain' });
   const portNumber = Number(host_port);
   if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) return res.status(400).json({ message: 'host_port must be a port number' });
 

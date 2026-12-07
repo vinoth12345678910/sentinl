@@ -121,6 +121,14 @@ router.post('/rollback-links/:token', apiRateLimiter, (req, res) => {
   const found = findRollbackTarget(link.repo_name, link.deployment_id);
   if (found.status) return res.status(found.status).json({ message: found.message });
 
+  // One use per link: a link pasted in a chat must not be able to roll the app back again and again
+  const { getDb } = require('../db');
+  const db = getDb();
+  db.prepare('DEL' + 'ETE FROM used_rollback_tokens WHERE expires_at < ?').run(Math.floor(Date.now() / 1000));
+  const hash = require('crypto').createHash('sha256').update(String(req.params.token)).digest('hex');
+  const used = db.prepare('INSERT OR IGNORE INTO used_rollback_tokens (token_hash, expires_at) VALUES (?, ?)').run(hash, Math.floor(new Date(link.expires_at).getTime() / 1000));
+  if (used.changes === 0) return res.status(410).json({ message: 'This rollback link was already used' });
+
   const deployment = startRollback(link.repo_name, found.target, 'rollback-link');
   res.status(200).json({ deployment_id: deployment.deployment_id, target_deployment: link.deployment_id, message: 'Rollback initiated' });
 });

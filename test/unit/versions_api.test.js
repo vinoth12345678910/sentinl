@@ -102,6 +102,11 @@ t('POST rollback link starts a rollback to exactly that version', async () => {
   assert.ok(calls[0].startsWith('target=[myapp:deploy-myapp-1]'), calls[0]);
   assert.ok(calls[0].includes('http://localhost:8080/health 8080 3000'), calls[0]);
 });
+t('a signed rollback link works ONCE: the second use is refused (410), a read-only GET still works', async () => {
+  const again = await api('POST', `/rollback-links/${goodToken}`, { auth: false });
+  assert.strictEqual(again.status, 410, 'a used link must not roll back again');
+  assert.strictEqual((await api('GET', `/rollback-links/${goodToken}`, { auth: false })).status, 200, 'viewing the link stays harmless');
+});
 t('per-deployment rollback route now passes the chosen version to the script', async () => {
   const r = await api('POST', '/apps/myapp/deployments/deploy-myapp-1/rollback');
   assert.strictEqual(r.status, 200, JSON.stringify(r.body));
@@ -171,8 +176,9 @@ t('preflight dry-run with GUARD_ENV_DRIFT=1 flags only the variables the app doe
   const { getDb } = require('../../src/db');
   getDb().prepare("INSERT OR REPLACE INTO app_env_vars (repo_name, key, value_encrypted) VALUES ('myapp', 'SESSION_SECRET', 'not-a-real-ciphertext')").run();
   try {
+    process.env.GUARD_ENV_DRIFT = '0'; // the check is on by default now: switching it off must still work
     const off = await api('POST', '/apps/myapp/preflight');
-    assert.strictEqual(off.body.env_drift, undefined, 'off by default');
+    assert.strictEqual(off.body.env_drift, undefined, 'off when switched off');
     process.env.GUARD_ENV_DRIFT = '1';
     const r = await api('POST', '/apps/myapp/preflight');
     assert.strictEqual(r.status, 200);
