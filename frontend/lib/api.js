@@ -99,6 +99,15 @@ class ApiClient {
   setOrgMode(mode) { return this.patch('/orgs/me', { mode }) }
 
   // ---- Domain: base domain, Cloudflare, custom domains ----
+  // ---- Central account ----
+  getCentralPublic() { return this.get('/central/public') }
+  getCentralStatus() { return this.get('/central/status') }
+  startCentralLink(body) { return this.post('/central/link/start', body || {}) }
+  pollCentralLink() { return this.post('/central/link/poll') }
+  unlinkCentral() { return this.delete('/central') }
+  connectCentralAccount() { return this.post('/central/connect') }
+  disconnectCentralAccount() { return this.delete('/central/connect') }
+  centralStartUrl() { return `${API_BASE}/central/start` }
   getDomainSettings() { return this.get('/settings/domain') }
   setBaseDomain(baseDomain) { return this.put('/settings/domain', { base_domain: baseDomain }) }
   connectCloudflare(apiToken, baseDomain) { return this.post('/settings/cloudflare', { api_token: apiToken, base_domain: baseDomain }) }

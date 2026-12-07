@@ -214,3 +214,28 @@ The archive holds the built dashboard but never `.env`, `node_modules`, `repos/`
 ## License
 
 MIT
+
+## Canary and blue-green in Docker
+
+The Docker image carries its own nginx (running as the unprivileged user, state in `/data/nginx`). The Cloudflare tunnel sends every
+app hostname to it, so canary and blue-green deploys work in the Docker install exactly as on a host install. Without a tunnel,
+publish it with `sentinel up --http-port 80` and point your DNS at the server.
+
+## One Sentinel account for all your servers
+
+Run the central account service (`node control-plane/server.js`, port 4100, data in `control-plane/data`; set `CP_PUBLIC_URL`,
+and `CP_OPEN_SIGNUP=0` once your people have accounts). Then, on each Sentinel server:
+
+```bash
+sentinel link --central https://account.example.com   # shows a code; approve it while signed in to your account
+```
+
+After that the login page offers **Sign in with your Sentinel account**, and the account page lists all your servers with an Open
+button. A central account can only sign in to a server after a signed-in local user connected it (Admin, Central account): the
+account's email is never used to guess who someone is. The central service never sees passwords, secrets, code or logs, and every
+server keeps working on its own if it is down. `sentinel unlink` removes the link.
+
+## Desktop app
+
+`desktop/` is an Electron app that keeps a list of your Sentinel servers (this computer only) and opens each in its own isolated
+window. Run it with `cd desktop && npm install && npm start`. It has not been packaged into installers yet.

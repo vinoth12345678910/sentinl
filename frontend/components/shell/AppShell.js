@@ -48,6 +48,7 @@ const NAV = [
       { label: 'Server logs', href: '/admin/nodelogs', icon: ScrollText, perm: 'node.view' },
       { label: 'Security audit', href: '/admin/audit-scan', icon: ShieldCheck, perm: 'node.view' },
       { label: 'Domain', href: '/admin/domain', icon: Globe, perm: 'settings.manage' },
+      { label: 'Central account', href: '/admin/central', icon: Globe, perm: 'settings.manage' },
       { label: 'Keys', href: '/admin/keys', icon: KeyRound, perm: 'keys.manage' },
     ],
   },

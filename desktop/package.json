@@ -1,0 +1,9 @@
+{
+  "name": "sentinel-desktop",
+  "version": "1.0.0",
+  "description": "Sentinel desktop app: all your Sentinel servers in one window",
+  "main": "main.js",
+  "private": true,
+  "scripts": { "start": "electron .", "test": "node test/instances.test.js" },
+  "devDependencies": { "electron": "^33.0.0" }
+}
