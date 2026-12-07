@@ -123,6 +123,7 @@ router.post('/apps/:repoName/crashes', authMiddleware, apiRateLimiter, (req, res
       exit_code: body.exit_code ?? null,
       oom_killed: Boolean(body.oom_killed),
       drill: Boolean(body.drill),
+      recovered: Boolean(body.recovered),   // already restarted by Docker and running: record it, do not roll back
     };
   } else {
     crashInfo = flightRecorder.detectCrash(repoName, { healthFailed: Boolean(body.health_failed) });

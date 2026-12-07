@@ -31,7 +31,9 @@ while true; do
         HEALTH_PATH=$(cat "$HEALTH_PATH_FILE" 2>/dev/null || echo "/health")
         HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
-        nohup "$SCRIPT_DIR/monitor.sh" "$APP_NAME" "$HEALTH_URL" > /dev/null 2>&1 &
+        mkdir -p "$app_dir/logs"
+        # the monitor's own log (crashes seen, rollbacks, "not rolling back again"), next to the app's other logs
+        nohup "$SCRIPT_DIR/monitor.sh" "$APP_NAME" "$HEALTH_URL" >> "$app_dir/logs/monitor.log" 2>&1 &
         PID=$!
         echo "$PID" > "$MONITOR_PID_FILE"
         log_info "Started monitor for $APP_NAME (PID $PID)"
