@@ -51,6 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends -o Acquire::Ret
 COPY --from=frontend-final /out ./frontend/out
 COPY server.js ./
 COPY src ./src
+COPY control-plane ./control-plane
 COPY scripts ./scripts
 COPY docker/entrypoint.sh /usr/local/bin/sentinel-entrypoint
 COPY docker/nginx.conf /app/docker/nginx.conf
@@ -59,6 +60,7 @@ RUN sed -i 's/\r$//' scripts/*.sh /usr/local/bin/sentinel-entrypoint \
   && groupmod -n sentinel node && usermod -l sentinel -d /home/sentinel -m -s /usr/sbin/nologin node \
   && mkdir -p /data/repos /data/data /data/logs && chown -R sentinel:sentinel /data /app/frontend/out
 
+# The same image also runs the central account service: `sentinel central up` starts it with `node control-plane/server.js`.
 # Where things live. Nothing here is a secret: JWT keys, the API key and the webhook secret are generated on the first
 # start and kept in /data/data/secrets.json.
 ENV NODE_ENV=production \

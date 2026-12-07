@@ -24,3 +24,5 @@ dashboard
 frontend/.env*
 *.zip
 *.tar.gz
+control-plane/data
+desktop

@@ -105,7 +105,8 @@ seedAdmin().then(() => {
   // Canary rollouts in progress (also after a restart): probe, widen, promote or abort.
   require('./src/services/canaryService').startWatcher();
   require('./src/services/tunnelService').startAll().catch(() => {});
-  require('./src/services/cloudflareService').startOnBoot().catch(() => {}); // the server-wide tunnel and its routes
+  // Docker install: give apps deployed before nginx was in the image their server block, then start the tunnel
+  require('./src/services/domainService').reconcileNginx().catch(() => []).then(() => require('./src/services/cloudflareService').startOnBoot()).catch(() => {});
   try { require('./src/services/centralService').startHeartbeat(); } catch { /* not linked */ }
   require('./src/services/nodeLogService').startCollector();
 

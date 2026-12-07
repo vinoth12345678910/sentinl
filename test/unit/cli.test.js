@@ -202,6 +202,22 @@ t('CLI up: an image that already exists is not rebuilt; --rebuild forces it; --i
   assert(!d3.lines().some((l) => l.startsWith('build ')));
 });
 
+t('CLI central up/down: the central account service runs from the same image, with its own volume and no secrets on the command line', async () => {
+  const d = fakeDocker(); fs.writeFileSync(d.has, '');
+  const port = new URL(base).port; // answers /health, so the CLI sees it come up
+  const out = await runCli(['central', 'up', '--port', port, '--public-url', 'https://account.example.test', '--no-signup'], d.env);
+  assert.strictEqual(out.status, 0, out.stderr + out.stdout);
+  const run = d.lines().find((l) => l.startsWith('run '));
+  assert(run, `docker run not called: ${d.lines().join(' | ')}`);
+  assert(/--name sentinel-central/.test(run) && new RegExp(`-p 0\.0\.0\.0:${port}:4100`).test(run) && /-v sentinel-central-data:\/data/.test(run), run);
+  assert(/CP_DATA=\/data\/control-plane/.test(run) && /CP_PUBLIC_URL=https:\/\/account\.example\.test/.test(run) && /CP_OPEN_SIGNUP=0/.test(run), run);
+  assert(/ node control-plane\/server\.js$/.test(run), run);
+  assert(!/-v \/var\/run\/docker\.sock/.test(run), 'the account service never gets the Docker socket');
+  const down = await runCli(['central', 'down'], d.env);
+  assert(d.lines().some((l) => l === 'rm -f sentinel-central') && down.stdout.includes('sentinel-central-data'), down.stdout);
+  assert.notStrictEqual((await runCli(['central', 'up', '--volume', '../x'], d.env)).status, 0);
+});
+
 t('CLI up/down: bad names are refused before docker is touched; down says the data is kept', async () => {
   const d = fakeDocker();
   const bad = await runCli(['up', '--name', 'a b;c'], d.env);

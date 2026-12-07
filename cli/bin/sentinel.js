@@ -419,6 +419,51 @@ async function cmdTunnel(pos, flags) {
 // sentinel github login                connect your GitHub account with a device code (works behind NAT)
 // sentinel github client-id <id>       (owner) save the GitHub OAuth app's Client ID once
 // sentinel github webhook <app>        (re)register the push webhook for an app
+// The central account service runs from the same image: `sentinel central up|down`
+async function cmdCentral(pos, flags) {
+  const [action = 'up'] = pos;
+  const name = flags.name || 'sentinel-central';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) die('Invalid --name');
+  requireDocker();
+  if (action === 'down') {
+    const r = docker(['rm', '-f', name]);
+    if (r.status !== 0) die(`Could not stop "${name}": ${(r.stderr || '').trim()}`);
+    return console.log(`Stopped "${name}". Accounts are kept in the "${flags.volume || 'sentinel-central-data'}" volume.`);
+  }
+  if (action !== 'up') die('Usage: sentinel central up [--port 4100] [--bind 0.0.0.0] [--public-url https://..] [--no-signup]   |   sentinel central down');
+  const port = Number(flags.port) || 4100;
+  const bind = flags.bind || '0.0.0.0';
+  const image = flags.image || DEFAULT_IMAGE;
+  const volume = flags.volume || 'sentinel-central-data';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(volume)) die('Invalid --volume');
+  if (!/^[0-9a-fA-F:.]+$/.test(bind)) die('Invalid --bind: use an IP address such as 127.0.0.1');
+  ensureImage(image, flags);
+  docker(['rm', '-f', name], { stdio: 'ignore' });
+  const args = ['run', '-d', '--name', name, '--restart', 'unless-stopped', '-p', `${bind}:${port}:4100`, '-v', `${volume}:/data`,
+    '-e', 'CP_PORT=4100', '-e', 'CP_DATA=/data/control-plane'];
+  if (flags['public-url']) args.push('-e', `CP_PUBLIC_URL=${flags['public-url']}`);
+  if (flags['no-signup']) args.push('-e', 'CP_OPEN_SIGNUP=0');
+  args.push(image, 'node', 'control-plane/server.js');
+  const run = docker(args);
+  if (run.status !== 0) die((run.stderr || run.stdout || 'docker run failed').trim());
+  const url = `http://localhost:${port}`;
+  let up = false;
+  for (let i = 0; i < 60 && !up; i++) { try { up = (await fetch(`${url}/health`)).ok; } catch { /* not yet */ } if (!up) await sleep(500); }
+  if (!up) die(`It did not become healthy. See: docker logs ${name}`);
+  console.log(`Central account service is running on ${url}`);
+  console.log('Put it behind HTTPS (a Cloudflare tunnel or a reverse proxy), then on each Sentinel server run:');
+  console.log(`  sentinel link --central https://your-account-address`);
+}
+
+function cmdDesktop(flags) {
+  const dir = ['desktop', path.join('..', 'desktop')].map((d) => path.join(__dirname, '..', d)).concat(path.join(__dirname, '..', '..', 'desktop'))
+    .find((d) => fs.existsSync(path.join(d, 'main.js')));
+  if (!dir) die('This install has no desktop app folder.');
+  if (flags.where) return console.log(dir);
+  console.log(`The desktop app is in ${dir}\nStart it with:\n  cd "${dir}" && npm install && npm start`);
+  return undefined;
+}
+
 async function cmdLink(pos, flags) {
   const [action = 'link'] = pos;
   if (action === 'status') {
@@ -616,6 +661,8 @@ Usage:
   sentinel up [--port 3000] [--bind 127.0.0.1] [--volume name] [--public-url https://..] [--http-port 80] [--no-signup]
                                                        Start Sentinel in Docker (builds the image the first time)
   sentinel link [--central https://..] [--name n] [--url https://..]   Link this server to your Sentinel account (status: sentinel link status)
+  sentinel central up|down [--port 4100] [--public-url https://..] [--no-signup]   Run the central account service (same image)
+  sentinel desktop [--where]                           Where the desktop app is and how to start it
   sentinel unlink                                      Remove that link
   sentinel build [--rebuild]                           Build the Docker image from the source in this package
   sentinel down                                        Stop Sentinel (your data is kept)
@@ -656,6 +703,8 @@ async function main() {
     case 'tunnel': return await cmdTunnel(rest, flags);
     case 'domain': return await cmdDomain(rest, flags);
     case 'github': return await cmdGithub(rest, flags);
+    case 'central': return await cmdCentral(rest, flags);
+    case 'desktop': return cmdDesktop(flags);
     case 'link': return await cmdLink(['link', ...rest], flags);
     case 'unlink': return await cmdLink(['unlink'], flags);
     case 'logs': return await cmdLogs(rest, flags);

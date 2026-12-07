@@ -218,13 +218,13 @@ MIT
 ## Canary and blue-green in Docker
 
 The Docker image carries its own nginx (running as the unprivileged user, state in `/data/nginx`). The Cloudflare tunnel sends every
-app hostname to it, so canary and blue-green deploys work in the Docker install exactly as on a host install. Without a tunnel,
+app hostname to it, so canary and blue-green deploys work in the Docker install exactly as on a host install. Apps deployed before this existed get their nginx block automatically the next time Sentinel starts (existing blocks are never touched). Without a tunnel,
 publish it with `sentinel up --http-port 80` and point your DNS at the server.
 
 ## One Sentinel account for all your servers
 
-Run the central account service (`node control-plane/server.js`, port 4100, data in `control-plane/data`; set `CP_PUBLIC_URL`,
-and `CP_OPEN_SIGNUP=0` once your people have accounts). Then, on each Sentinel server:
+Run the central account service from the same image: `sentinel central up --public-url https://account.example.com` (port 4100, its own
+volume, no Docker socket; `--no-signup` once your people have accounts). Put it behind HTTPS. Then, on each Sentinel server:
 
 ```bash
 sentinel link --central https://account.example.com   # shows a code; approve it while signed in to your account
@@ -238,4 +238,4 @@ server keeps working on its own if it is down. `sentinel unlink` removes the lin
 ## Desktop app
 
 `desktop/` is an Electron app that keeps a list of your Sentinel servers (this computer only) and opens each in its own isolated
-window. Run it with `cd desktop && npm install && npm start`. It has not been packaged into installers yet.
+window. It ships in the npm package: `sentinel desktop` shows where it is and how to start it (`npm install && npm start` in that folder). It has not been packaged into installers yet.

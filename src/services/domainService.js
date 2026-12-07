@@ -9,6 +9,7 @@
 
 const crypto = require('crypto');
 const dns = require('dns').promises;
+const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const config = require('../config');
@@ -162,12 +163,12 @@ function webhookUrl() {
 /** nginx inside the Docker image (INTERNAL_NGINX=1) sits between the tunnel and the apps, so canary and blue-green work there too. */
 function internalNginx() { return process.env.INTERNAL_NGINX === '1'; }
 
-function writeNginx(repoName, domain) {
+function writeNginx(repoName, domain, { port, main = true } = {}) {
   const app = appConfigService.getAppConfig(repoName);
-  if (!app || !app.host_port) return Promise.resolve();
+  if (!app || !(port || app.host_port)) return Promise.resolve();
   const extra = (app.custom_domains ? Object.entries(app.custom_domains).filter(([, i]) => i && i.verified).map(([d]) => d) : []).join(',');
   return new Promise((resolve) => {
-    execFile('bash', ['./nginx-config.sh', repoName, String(app.host_port), domain || '', domain ? 'main' : ''], {
+    execFile('bash', ['./nginx-config.sh', repoName, String(port || app.host_port), domain || '', domain && main ? 'main' : ''], {
       cwd: config.SCRIPTS_PATH, timeout: 60000,
       env: { ...process.env, REPOS_DIR: config.REPOS_BASE_PATH, CUSTOM_DOMAINS: extra, BASE_DOMAIN: settingsService.baseDomain() },
     }, (err, stdout, stderr) => {
@@ -193,7 +194,36 @@ async function applyRouting(repoName) {
   return writeNginx(repoName, '');
 }
 
+/** Where nginx-config.sh keeps the server block of a domain (same naming as the script). */
+function nginxConfPath(domain) {
+  const dir = process.env.NGINX_SITES_AVAILABLE || '/etc/nginx/sites-available';
+  return path.join(dir, `sentinel-${String(domain).replace(/[^a-zA-Z0-9-]/g, '-')}.conf`);
+}
+
+/**
+ * Docker install only: apps deployed before nginx was added to the image (or whose block was lost) have no server block, and the
+ * tunnel now points at nginx. Create the MISSING blocks at start. A block that exists is never touched, so a canary that is
+ * running keeps its traffic split. Resolves with the list of domains that were created.
+ */
+async function reconcileNginx() {
+  if (!internalNginx() || routingMode() !== 'tunnel') return [];
+  const made = [];
+  for (const app of appConfigService.getAllAppConfigs()) {
+    if (app.domain && app.host_port && !fs.existsSync(nginxConfPath(app.domain.toLowerCase()))) {
+      await writeNginx(app.repo_name, app.domain.toLowerCase());
+      made.push(app.domain.toLowerCase());
+    }
+    for (const p of Object.values(app.previews || {})) {
+      if (p && p.domain && p.host_port && !fs.existsSync(nginxConfPath(p.domain.toLowerCase()))) {
+        await writeNginx(app.repo_name, p.domain.toLowerCase(), { port: p.host_port, main: false });
+        made.push(p.domain.toLowerCase());
+      }
+    }
+  }
+  return made;
+}
+
 module.exports = {
-  internalNginx, DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting, publicUrl, webhookUrl,
+  reconcileNginx, nginxConfPath, internalNginx, DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting, publicUrl, webhookUrl,
   insideZone, reserved, cleanForAdd, scriptsDir: () => path.resolve(config.SCRIPTS_PATH),
 };

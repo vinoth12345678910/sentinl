@@ -94,6 +94,8 @@ function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data
   const base = (req) => publicUrl || `${req.protocol}://${req.get('host')}`;
   const bearer = (req) => (/^Bearer (.+)$/.exec(req.get('authorization') || '') || [])[1];
 
+  app.get('/health', (req, res) => res.json({ ok: true }));
+
   // ---- accounts ---------------------------------------------------------------------------------------------
   function newSession(accountId) {
     const t = crypto.randomBytes(32).toString('base64url');

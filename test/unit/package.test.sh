@@ -24,6 +24,8 @@ LIST="$(tar -tzf "$TGZ")"
 # ---- what ships ---------------------------------------------------------------------------------------------------
 for f in package/package.json package/README.md package/bin/sentinel.js package/app/server.js package/app/package.json package/app/package-lock.json \
          package/app/src/app.js package/app/src/services/defaults.js package/app/scripts/pipeline.sh package/app/scripts/clone_pull.sh \
+         package/app/control-plane/server.js package/app/control-plane/public/index.html package/app/src/services/centralToken.js \
+         package/desktop/package.json package/desktop/main.js package/desktop/preload.js package/desktop/lib/instances.js package/desktop/renderer/index.html \
          package/app/Dockerfile package/app/.dockerignore package/app/docker/entrypoint.sh package/app/.sentinel-package package/app/frontend/out/index.html; do
   has "$LIST" "^$f\$" "ships $f"
 done
@@ -40,7 +42,8 @@ PJ="$(tar -xzOf "$TGZ" package/package.json)"
 check "package name" "$(node -p "JSON.parse(process.argv[1]).name" "$PJ")" "sentinel-cloud"
 check "package version follows the server" "$(node -p "JSON.parse(process.argv[1]).version" "$PJ")" "$VERSION"
 check "bin: sentinel" "$(node -p "JSON.parse(process.argv[1]).bin.sentinel" "$PJ")" "./bin/sentinel.js"
-check "files list limits what is published" "$(node -p "JSON.parse(process.argv[1]).files.join(',')" "$PJ")" "bin/,app/,README.md,LICENSE"
+check "files list limits what is published" "$(node -p "JSON.parse(process.argv[1]).files.join(',')" "$PJ")" "bin/,app/,desktop/,README.md,LICENSE"
+hasnt "$LIST" 'control-plane/data|desktop/node_modules|desktop/test' "no central service data, no desktop node_modules or tests"
 check "engines" "$(node -p "JSON.parse(process.argv[1]).engines.node" "$PJ")" ">=18.0.0"
 check "no install scripts (nothing runs on npm install)" "$(node -p "const s=JSON.parse(process.argv[1]).scripts||{}; ['preinstall','install','postinstall','prepare'].filter(k=>s[k]).length" "$PJ")" "0"
 
@@ -52,6 +55,9 @@ WHERE="$("$SENT" build --where 2>&1)"
 case "$WHERE" in */sentinel-cloud/app) ok "the installed CLI finds the server source it ships";; *) bad "build --where: $WHERE";; esac
 [ -f "$WHERE/Dockerfile" ] && [ -f "$WHERE/server.js" ] && [ -f "$WHERE/.sentinel-package" ] && ok "and that folder has the Dockerfile, the server and the marker" || bad "incomplete app folder"
 has "$("$SENT" --help 2>&1)" "sentinel up" "--help documents sentinel up"
+DESK="$("$SENT" desktop --where 2>&1)"
+case "$DESK" in */sentinel-cloud/desktop) [ -f "$DESK/main.js" ] && ok "sentinel desktop finds the shipped desktop app" || bad "desktop folder has no main.js";; *) bad "desktop --where: $DESK";; esac
+has "$("$SENT" --help 2>&1)" "sentinel central up" "--help documents sentinel central"
 has "$("$SENT" --help 2>&1)" "sentinel build" "--help documents sentinel build"
 
 # ---- the Dockerfile ------------------------------------------------------------------------------------------------------------

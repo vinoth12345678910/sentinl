@@ -9,6 +9,7 @@
 #   SKIP_FRONTEND_BUILD=1 use the existing dashboard build instead of building it
 #   FRONTEND_OUT          dashboard build folder (default: ./frontend/out)
 #
+# Also shipped: control-plane/ (the central account service, run by `sentinel central up` from the same image) and desktop/ (the Electron app).
 # Never included: .env, node_modules, repos/, data/, logs/, .git, tests, docs, videos, frontend source.
 set -euo pipefail
 
@@ -44,15 +45,19 @@ cp cli/README.md "$PKG/README.md"
 node -e "
 const p = require('./cli/package.json');
 p.version = process.argv[1];
-p.files = ['bin/', 'app/', 'README.md', 'LICENSE'];
+p.files = ['bin/', 'app/', 'desktop/', 'README.md', 'LICENSE'];
 p.engines = { node: '>=18.0.0' };
 require('fs').writeFileSync(process.argv[2], JSON.stringify(p, null, 2) + '\n');
 " "$VERSION" "$PKG/package.json"
 
 # The server it builds the image from (app/)
-for item in server.js package.json package-lock.json src scripts Dockerfile .dockerignore docker; do
+for item in server.js package.json package-lock.json src scripts control-plane Dockerfile .dockerignore docker; do
   cp -Rp "$item" "$PKG/app/"
 done
+rm -rf "$PKG/app/control-plane/data"
+# The desktop app (Electron): shipped as source; `sentinel desktop` shows how to start it
+mkdir -p "$PKG/desktop"
+cp -Rp desktop/package.json desktop/main.js desktop/preload.js desktop/lib desktop/renderer "$PKG/desktop/"
 cp -Rp "$FRONTEND_OUT" "$PKG/app/frontend/out"
 echo "Built by scripts/pack-npm.sh: the dashboard in frontend/out is already built." > "$PKG/app/.sentinel-package"
 find "$PKG" \( -name '*.bak' -o -name '.DS_Store' -o -name 'node_modules' \) -prune -exec rm -rf {} +
