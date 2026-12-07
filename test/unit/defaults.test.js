@@ -47,6 +47,8 @@ t('safety switches are on by default', () => {
   assert.strictEqual(env.SAFE_ROLLOUT, '1');
   assert.strictEqual(env.AUDIT_CHAIN, '1');
   assert.strictEqual(env.GUARD_MODE, 'block');
+  assert.strictEqual(env.GUARD_ENV_DRIFT, '1', 'the local env-drift check is on by default');
+  assert.strictEqual(env.GUARD_CVE, undefined, 'the CVE check sends package names to osv.dev, so it stays opt-in');
 });
 
 t('an explicit opt-out is respected (0, off, warn)', () => {
