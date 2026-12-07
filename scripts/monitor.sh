@@ -17,18 +17,48 @@ CONTAINER_PORT_FILE="$REPO_DIR/container_port.txt"
 
 ACTIVE_CONTAINER_FILE="$REPO_DIR/active_container.txt"
 FAILURE_COUNT_FILE="$MONITOR_DIR/failure_count.txt"
+HEALTHY_STREAK_FILE="$MONITOR_DIR/healthy_streak.txt"
+LAST_EVENT_FILE="$MONITOR_DIR/last_event_nano.txt"
+HEALTHY_POLLS_TO_FORGET=20     # about 10 minutes healthy: earlier rollbacks stop counting against the limit of 3
 ROLLBACK_COUNT_FILE="$MONITOR_DIR/rollback_count.txt"
 
 mkdir -p "$MONITOR_DIR"
 
 [ -f "$FAILURE_COUNT_FILE" ] || echo "0" > "$FAILURE_COUNT_FILE"
 [ -f "$ROLLBACK_COUNT_FILE" ] || echo "0" > "$ROLLBACK_COUNT_FILE"
+[ -f "$HEALTHY_STREAK_FILE" ] || echo "0" > "$HEALTHY_STREAK_FILE"
+
+# Crashes that Docker already recovered from (restart policy) are gone from `docker inspect` a moment later, so they are read
+# from Docker's event stream instead: "die" with a non-zero exit code, or "oom", of THIS container (same id: a container replaced
+# by a deploy has another id and is ignored). Prints "oom 137" or "exit_code <code>" when something crashed since the last look.
+recovered_crash() {
+    local cid nano last_nano since out
+    cid=$(docker inspect --format '{{.Id}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
+    [ -n "$cid" ] || return 1
+    nano=$(( $(date +%s) * 1000000000 ))
+    if [ -f "$LAST_EVENT_FILE" ]; then last_nano=$(cat "$LAST_EVENT_FILE"); else last_nano=$nano; fi
+    [[ "$last_nano" =~ ^[0-9]+$ ]] || last_nano=$nano
+    since=$(( last_nano / 1000000000 ))
+    out=$(docker events --since "$since" --until "$(( $(date +%s) + 1 ))" --filter "container=$ACTIVE_CONTAINER" --filter event=die --filter event=oom \
+          --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}} {{index .Actor.Attributes "exitCode"}}' 2>/dev/null || true)
+    echo "$(( $(date +%s) * 1000000000 + 999999999 ))" > "$LAST_EVENT_FILE"
+    local found=""
+    while read -r t action id code; do
+        [ -n "${t:-}" ] || continue
+        [ "$t" -gt "$last_nano" ] 2>/dev/null || continue
+        [ "$id" = "$cid" ] || continue
+        if [ "$action" = "oom" ]; then echo "oom 137"; return 0; fi
+        if [ "$action" = "die" ] && [ "${code:-0}" != "0" ] && [ "${code:-0}" != "143" ]; then found="exit_code $code"; fi
+    done <<< "$out"
+    [ -n "$found" ] && { echo "$found"; return 0; }
+    return 1
+}
 
 report_crash() {
-    local reason="$1" exit_code="$2" oom_killed="$3"
+    local reason="$1" exit_code="$2" oom_killed="$3" recovered="${4:-false}"
     load_api_key || true   # the server may have created the key after this monitor started
     if [ -n "${BACKEND_URL:-}" ] && [ -n "${SENTINEL_API_KEY:-}" ]; then
-        local payload="{\"reason\":\"$reason\",\"exit_code\":$exit_code,\"oom_killed\":$oom_killed}"
+        local payload="{\"reason\":\"$reason\",\"exit_code\":$exit_code,\"oom_killed\":$oom_killed,\"recovered\":$recovered}"
         local code
         code=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 10 \
             -X POST "$BACKEND_URL/apps/$REPO_NAME/crashes" \
@@ -85,7 +115,20 @@ do
         FAILURE_COUNT=$(cat "$FAILURE_COUNT_FILE")
         if [ "$STATUS_CODE" = "200" ]; then
             echo "0" > "$FAILURE_COUNT_FILE"
+            STREAK=$(( $(cat "$HEALTHY_STREAK_FILE" 2>/dev/null || echo 0) + 1 ))
+            if [ "$STREAK" -ge "$HEALTHY_POLLS_TO_FORGET" ] && [ "$(cat "$ROLLBACK_COUNT_FILE" 2>/dev/null || echo 0)" != "0" ]; then
+                log_info "Healthy for a while: rollback counter reset"
+                echo "0" > "$ROLLBACK_COUNT_FILE"; STREAK=0
+            fi
+            echo "$STREAK" > "$HEALTHY_STREAK_FILE"
+            # healthy NOW, but did it crash and get restarted by Docker since the last look? Record it (no rollback)
+            if RECOVERED=$(recovered_crash); then
+                read -r R_REASON R_CODE <<< "$RECOVERED"
+                log_warn "Crash since the last check ($R_REASON, exit $R_CODE): Docker restarted the app; recording it"
+                if [ "$R_REASON" = "oom" ]; then report_crash "oom" "$R_CODE" "true" "true" || true; else report_crash "exit_code" "$R_CODE" "false" "true" || true; fi
+            fi
         else
+            echo "0" > "$HEALTHY_STREAK_FILE"
             FAILURE_COUNT=$((FAILURE_COUNT + 1))
             echo "$FAILURE_COUNT" > "$FAILURE_COUNT_FILE"
             if [ "$FAILURE_COUNT" -ge 5 ]; then

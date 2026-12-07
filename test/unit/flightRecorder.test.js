@@ -255,6 +255,27 @@ t('handleCrash saves autopsy, triggers rollback to previous version, updates rol
   assert.strictEqual(latest.alert_sent, false); // alertService is still a stub
 });
 
+t('handleCrash with recovered=true (Docker already restarted the app) records the autopsy and alerts, but does NOT roll back', () => {
+  const rollbacks = [];
+  const realRollback = pipelineService.triggerRollback;
+  pipelineService.triggerRollback = (repo, depId) => { rollbacks.push({ repo, depId }); };
+  let saved;
+  try {
+    saved = withSpawnSyncStub((cmd, args) => {
+      if (cmd === 'docker' && args[0] === 'logs') return { status: 0, stdout: 'crashed once\n', stderr: '' };
+      if (cmd === 'docker' && args[0] === 'images') return { status: 0, stdout: 'myapp:deploy-myapp-1\nmyapp:deploy-myapp-2\n', stderr: '' };
+      return undefined;
+    }, () => flightRecorder.handleCrash('myapp', 'deploy-myapp-2', { reason: 'oom', exit_code: 137, oom_killed: true, recovered: true }));
+  } finally {
+    pipelineService.triggerRollback = realRollback;
+  }
+  assert.strictEqual(rollbacks.length, 0, 'a crash the platform recovered from must not replace the running version');
+  const latest = flightRecorder.getAutopsy(saved.id);
+  assert.strictEqual(latest.reason, 'oom');
+  assert.strictEqual(latest.rolled_back_to, null);
+  assert.strictEqual(latest.rollback_status, 'none');
+});
+
 t('handleCrash marks alert_sent true when alertService.sendCrashAlert succeeds', () => {
   const realAlert = alertService.sendCrashAlert;
   const realRollback = pipelineService.triggerRollback;

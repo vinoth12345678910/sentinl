@@ -304,7 +304,9 @@ function handleCrash(repoName, deploymentId, crashInfo) {
     } catch {}
   }
 
-  const target = findRollbackTarget(repoName, autopsy.deployment_id);
+  // A crash that Docker has already recovered from (the app is running again) is recorded and alerted, but not rolled back:
+  // only a repeated failure (restart loop, failing health) replaces the running version.
+  const target = info.recovered ? null : findRollbackTarget(repoName, autopsy.deployment_id);
   if (target) {
     autopsy.rolled_back_to = target.deployment_id;
     autopsy.rollback_status = 'pending';
