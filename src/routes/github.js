@@ -11,28 +11,9 @@ const config = require('../config');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
 const { createDeployment } = require('../models/deployment');
+const { allocatePort } = require('../services/portAllocator');
 
 const router = express.Router();
-
-function findFreePort(repoName, excludePort) {
-  const allConfigs = appConfigService.getAllAppConfigs();
-  const usedPorts = allConfigs
-    .flatMap(c => {
-      const ports = [];
-      if (c.repo_name !== repoName && c.host_port) ports.push(c.host_port);
-      if (c.previews) {
-        Object.values(c.previews).forEach(p => {
-          if (p.host_port) ports.push(p.host_port);
-        });
-      }
-      return ports;
-    });
-  let port = excludePort || 3000;
-  while (usedPorts.includes(port)) {
-    port++;
-  }
-  return port;
-}
 
 router.get('/auth/github', (req, res) => {
   if (!githubService.isConfigured()) {
@@ -183,7 +164,7 @@ router.post('/apps/import', authMiddleware, apiRateLimiter, async (req, res) => 
 
       const containerPortFinal = appConfig.container_port || 3000;
       const healthPathFinal = appConfig.health_path || '/health';
-      const hostPort = appConfig.host_port || findFreePort(repo_name, 4000);
+      const hostPort = appConfig.host_port || await allocatePort(repo_name);
       if (!appConfig.host_port) {
         appConfigService.updateAppConfig(repo_name, { host_port: hostPort });
       }

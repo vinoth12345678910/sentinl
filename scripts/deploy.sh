@@ -32,6 +32,32 @@ fi
 IMAGE_TAG="${PROMOTE_IMAGE:-$(cat "$BUILD_FILE")}"
 log_info "Current image tag: $IMAGE_TAG"
 
+# --- Preview deploy (a branch other than main/master) ---------------------------------------------------------
+# A preview must NEVER touch production: it gets its own container (<app>-pv-<slug>) and its own state files under
+# previews/<slug>/. It does not use canary or Safe Rollout, does not remove the live container, and does not change
+# active_container.txt, active_image.txt, previous_image.txt, host_port.txt or health_path.txt.
+if [ -n "${PREVIEW_SLUG:-}" ]; then
+    if ! echo "$PREVIEW_SLUG" | grep -qE '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'; then
+        log_error "Invalid preview slug"
+        update_state "FAILED_AT_DEPLOY" "Invalid preview slug"
+        exit 1
+    fi
+    PV_NAME="${REPO_NAME}-pv-${PREVIEW_SLUG}"
+    PV_DIR="$REPO_DIR/previews/$PREVIEW_SLUG"
+    mkdir -p "$PV_DIR" || { update_state "FAILED_AT_DEPLOY" "Cannot create preview directory"; exit 1; }
+    log_info "Preview deploy: container $PV_NAME on port $HOST_PORT (production is not touched)"
+    docker rm -f "$PV_NAME" >/dev/null 2>&1 || true
+    build_run_opts "$PV_NAME" "$HOST_PORT" "$CONTAINER_PORT" "$ENV_FILE"
+    docker run "${RUN_OPTS[@]}" "$IMAGE_TAG" || { update_state "FAILED_AT_DEPLOY"; exit 1; }
+    echo "$PV_NAME" > "$PV_DIR/container.txt"
+    echo "$IMAGE_TAG" > "$PV_DIR/image.txt"
+    echo "$HOST_PORT" > "$PV_DIR/host_port.txt"
+    update_state "DEPLOYED"
+    log_info "Preview deploy completed successfully"
+    exit 0
+fi
+# ----------------------------------------------------------------------------------------------------------
+
 # --- Canary (strategy "canary", default off) --------------------------------------------------------------
 # Instead of replacing the running version, start the new image NEXT TO it as <app>-canary and hand over to
 # Sentinel (POST /apps/<app>/canary/begin). Sentinel then sends it a growing share of traffic through nginx and

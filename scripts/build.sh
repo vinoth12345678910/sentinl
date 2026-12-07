@@ -43,7 +43,7 @@ cd "$SOURCE_DIR" || fail_build "Cannot cd to source dir"
 BUILD_CMD=(docker build)
 if [ -n "${BUILD_MEMORY:-}" ]; then BUILD_CMD+=(--memory "$BUILD_MEMORY"); fi
 if [ -n "${BUILD_CPU_QUOTA:-}" ]; then BUILD_CMD+=(--cpu-quota "$BUILD_CPU_QUOTA"); fi
-BUILD_CMD+=(-t "$IMAGE_TAG" .)
+BUILD_CMD+=(--label sentinel.managed=true -t "$IMAGE_TAG" .)
 if command -v timeout >/dev/null 2>&1; then
     BUILD_CMD=(timeout "$BUILD_TIMEOUT" "${BUILD_CMD[@]}")
 fi

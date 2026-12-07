@@ -9,6 +9,7 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
 const { writeEnvFile } = require('./env');
 const config = require('../config');
+const { allocatePort } = require('../services/portAllocator');
 
 const router = express.Router();
 
@@ -307,7 +308,7 @@ router.get('/apps/:repoName/db-check', authMiddleware, apiRateLimiter, (req, res
 });
 
 // POST /apps/:repoName/deploy — trigger a manual deploy for an app
-router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, (req, res) => {
+router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName } = req.params;
   if (!validateRepoName(repoName)) {
     return res.status(400).json({ message: 'Invalid repository name' });
@@ -342,10 +343,11 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, (req, res)
 
   let hostPort = appCfg.host_port;
   if (!hostPort || hostPort === config.PORT) {
-    const used = new Set(appConfigService.getAllAppConfigs().map(c => c.host_port).filter(Boolean));
-    used.add(config.PORT);
-    hostPort = 4000;
-    while (used.has(hostPort)) hostPort++;
+    try {
+      hostPort = await allocatePort(repoName);
+    } catch (err) {
+      return res.status(503).json({ message: 'No free port is available on this server' });
+    }
     appConfigService.updateAppConfig(repoName, { host_port: hostPort });
   }
 

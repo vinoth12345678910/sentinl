@@ -9,39 +9,14 @@ const logger = require('../services/loggerService');
 const { webhookRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
 const { writeEnvFile } = require('./env');
+const { allocatePort } = require('../services/portAllocator');
+const { isProductionBranch, previewContainerName, slugify } = require('../services/previewNaming');
+const fs = require('fs');
+const path = require('path');
 
 const router = express.Router();
 
-function sanitizeBranch(branch) {
-  return branch
-    .toLowerCase()
-    .replace(/[^a-zA-Z0-9-]/g, '-')
-    .replace(/--+/g, '-')
-    .replace(/^-/, '')
-    .replace(/-$/, '');
-}
-
-function findFreePort(repoName, excludePort) {
-  const allConfigs = appConfigService.getAllAppConfigs();
-  const usedPorts = allConfigs
-    .flatMap(c => {
-      const ports = [];
-      if (c.repo_name !== repoName && c.host_port) ports.push(c.host_port);
-      if (c.previews) {
-        Object.values(c.previews).forEach(p => {
-          if (p.host_port) ports.push(p.host_port);
-        });
-      }
-      return ports;
-    });
-  let port = excludePort || 3000;
-  while (usedPorts.includes(port)) {
-    port++;
-  }
-  return port;
-}
-
-router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/json', limit: '1mb' }), (req, res) => {
+router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
   const rawBody = req.body;
   if (!rawBody || !Buffer.isBuffer(rawBody) || rawBody.length === 0) {
     return res.status(400).json({ message: 'Missing request body' });
@@ -94,6 +69,13 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
   if (payload.deleted) {
     logger.log(repoName, 'INFO', '-', `Branch deleted: ${branch}`);
     const app = appConfigService.getAppConfig(repoName);
+    if (!isProductionBranch(branch)) {
+      // Remove the preview container and its state even when the preview was never registered (no nginx on this host).
+      require('child_process').execFile('docker', ['rm', '-f', previewContainerName(repoName, branch)], () => {});
+      try {
+        fs.rmSync(path.join(config.REPOS_BASE_PATH, repoName, 'previews', slugify(branch)), { recursive: true, force: true });
+      } catch { /* nothing to remove */ }
+    }
     if (app && app.previews && app.previews[branch]) {
       const prev = app.previews[branch];
       logger.log(repoName, 'INFO', '-', `Cleaning up preview for ${branch} (port ${prev.host_port})`);
@@ -102,7 +84,9 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       require('child_process').exec(`rm -f /etc/nginx/sites-available/${nginxFile} /etc/nginx/sites-enabled/${nginxFile}`);
       require('child_process').exec('nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true');
       // Stop and remove Docker container
-      require('child_process').exec(`docker stop ${prev.deployment_id} 2>/dev/null; docker rm ${prev.deployment_id} 2>/dev/null || true`);
+      // The preview container is named after the app and branch (never the production container's name).
+      const previewContainer = previewContainerName(repoName, branch);
+      require('child_process').execFile('docker', ['rm', '-f', previewContainer], () => {});
       // Remove preview from app config
       const previews = app.previews || {};
       delete previews[branch];
@@ -125,7 +109,7 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     return res.status(400).json({ message: 'Repository URL must be from github.com' });
   }
 
-  const isPreview = branch !== 'main';
+  const isPreview = !isProductionBranch(branch);
 
   try {
     appConfigService.createAppConfig(repoName, repoUrl);
@@ -157,12 +141,12 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       if (existingPreview && existingPreview.host_port) {
         hostPort = existingPreview.host_port;
       } else {
-        hostPort = findFreePort(repoName, containerPort);
+        hostPort = await allocatePort(repoName);
       }
     } else {
       hostPort = appCfg && appCfg.host_port || null;
-      if (!hostPort) {
-        hostPort = findFreePort(repoName, containerPort);
+      if (!hostPort || hostPort === config.PORT) {
+        hostPort = await allocatePort(repoName);
         appConfigService.updateAppConfig(repoName, { host_port: hostPort });
         logger.log(repoName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
       }

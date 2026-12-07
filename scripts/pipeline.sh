@@ -15,8 +15,16 @@ BRANCH="${9:-main}"
 HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
 IS_PREVIEW=false
-if [ "$BRANCH" != "main" ]; then
-    IS_PREVIEW=true
+PREVIEW_SLUG=""
+case "$BRANCH" in
+    main|master) ;;
+    *) IS_PREVIEW=true ;;
+esac
+if [ "$IS_PREVIEW" = true ]; then
+    # Same rules as slugify() in src/services/previewNaming.js (a test keeps them identical).
+    PREVIEW_SLUG=$(printf '%s' "$BRANCH" | sed 's/[^a-zA-Z0-9-]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//' | tr '[:upper:]' '[:lower:]' | cut -c1-40 | sed 's/-$//')
+    [ -n "$PREVIEW_SLUG" ] || PREVIEW_SLUG="branch"
+    export PREVIEW_SLUG
 fi
 
 validate_args "REPO_NAME" "$REPO_NAME" "DEPLOYMENT_ID" "$DEPLOYMENT_ID" "REPO_URL" "$REPO_URL" "COMMIT_HASH" "$COMMIT_HASH" "HOST_PORT" "$HOST_PORT" "CONTAINER_PORT" "$CONTAINER_PORT" "HEALTH_PATH" "$HEALTH_PATH"
@@ -43,7 +51,11 @@ run_step() {
   local label="$1"
   shift
   log_info "Step: $label"
-  timeout "$STEP_TIMEOUT" "$@" || {
+  # GNU timeout is missing on macOS (coreutils installs it as gtimeout); without either, run with no time limit.
+  local TIMEOUT_BIN=""
+  if command -v timeout >/dev/null 2>&1; then TIMEOUT_BIN=timeout
+  elif command -v gtimeout >/dev/null 2>&1; then TIMEOUT_BIN=gtimeout; fi
+  ${TIMEOUT_BIN:+$TIMEOUT_BIN "$STEP_TIMEOUT"} "$@" || {
     local rc=$?
     if [ "$rc" = "124" ]; then
       log_error "Step '$label' timed out after ${STEP_TIMEOUT}s"
@@ -144,6 +156,13 @@ else
         log_info "Canary rollout started — Sentinel takes it from here (see the app's Deploy strategy tab)"
         exit 0
     fi
+    if [ "$DEPLOY_EXIT" -ne 0 ] && [ "$IS_PREVIEW" = true ]; then
+        # A failed preview is removed; there is nothing to roll back and production must stay untouched.
+        log_error "Preview deploy failed — removing the preview container (production is untouched)"
+        docker rm -f "${REPO_NAME}-pv-${PREVIEW_SLUG}" >/dev/null 2>&1 || true
+        update_state "FAILED_AT_DEPLOY"
+        exit 1
+    fi
     if [ "$DEPLOY_EXIT" -ne 0 ]; then
         log_error "Deploy failed"
         update_state "FAILED_AT_DEPLOY"
@@ -157,6 +176,12 @@ else
     log_info "Stage 4: Verifying deployment health"
     VERIFY_EXIT=0
     run_step "Verify" ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "$HEALTH_URL" || VERIFY_EXIT=$?
+    if [ "$VERIFY_EXIT" -ne 0 ] && [ "$IS_PREVIEW" = true ]; then
+        log_error "Preview verification failed — removing the preview container (production is untouched)"
+        docker rm -f "${REPO_NAME}-pv-${PREVIEW_SLUG}" >/dev/null 2>&1 || true
+        update_state "FAILED_AT_VERIFY"
+        exit 1
+    fi
     if [ "$VERIFY_EXIT" -ne 0 ]; then
         log_error "Verification failed — starting rollback"
         update_state "FAILED_AT_VERIFY"
@@ -190,7 +215,6 @@ fi
 
 if [ "$IS_PREVIEW" = true ]; then
     BASE_DOMAIN="${BASE_DOMAIN:-vinoth-sntl.uk}"
-    PREVIEW_SLUG=$(echo "$BRANCH" | sed 's/[^a-zA-Z0-9-]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//' | tr '[:upper:]' '[:lower:]')
     PREVIEW_DOMAIN="${PREVIEW_SLUG}--$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]').${BASE_DOMAIN}"
     log_info "Preview domain: $PREVIEW_DOMAIN"
     NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo "")
@@ -281,7 +305,9 @@ else
 fi
 
 if [ "$IS_SENTINEL" = false ]; then
-    docker system prune -f --filter "until=24h" 2>/dev/null || true
+    # Only Sentinel's own leftovers: images built by build.sh carry the sentinel.managed label. A global
+    # `docker system prune` would also delete other projects' stopped containers, networks and images on this host.
+    docker image prune -f --filter "label=sentinel.managed=true" --filter "until=24h" >/dev/null 2>&1 || true
 fi
 
 log_info "Pipeline completed successfully for $REPO_NAME"
