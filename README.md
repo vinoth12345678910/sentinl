@@ -30,20 +30,82 @@ GitHub push (main)
 | **Roles, members and invites** | One organization with Owner, Developer and Viewer roles, invite links, per-app access, and one access table that every route must be listed in (unlisted routes are refused). Role changes and removals take effect at once. |
 | **Public status page** | Optional, off by default: whether the app is up and a short incident list. No logs, variables or commits are ever shown. |
 
-### Safety add-ons (all off by default and fail open)
+### Safety add-ons
 
-A problem in a check never fails your deploy.
+The first three are on by default (set the variable yourself to opt out). A crash inside a check never fails your deploy; only a real finding does, in `block` mode.
 
 | Switch | Add-on |
 |---|---|
-| `GUARD_MODE=warn\|block` | **Pre-flight Guard:** leaked secrets and risky Dockerfile lines before the build. `warn` (default) never stops a deploy; `block` stops it with `FAILED_AT_PREFLIGHT`. |
+| `GUARD_MODE=block\|warn\|off` | **Pre-flight Guard:** leaked secrets and risky Dockerfile lines before the build. `block` (default) stops the deploy with `FAILED_AT_PREFLIGHT`; `warn` only logs findings. |
 | `GUARD_CVE=1` | **CVE Gate:** known-vulnerable dependencies, checked against osv.dev (only package names and versions leave the server). |
 | `GUARD_ENV_DRIFT=1` | **Env Drift:** warns about environment variables the code reads that are not set. |
-| `SAFE_ROLLOUT=1` | **Safe Rollout:** the new version starts on a spare port and replaces the live one only if it passes health checks. |
+| `SAFE_ROLLOUT=1` (default) | **Safe Rollout:** the new version starts on a spare port and replaces the live one only if it passes health checks. `SAFE_ROLLOUT=0` turns it off. |
 | `CHAOS_DRILL=1` | **Chaos Drill:** kills the app on purpose and measures recovery. |
 | Quarantine (always available) | Freezes a compromised app, cuts its network and saves evidence first. |
-| `AUDIT_CHAIN=1` + `AUDIT_CHAIN_KEY` | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. |
+| `AUDIT_CHAIN=1` (default) | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. The key is generated into `data/secrets.json`. |
 | `AI_REVIEW=1`, `AI_ROOT_CAUSE=1` | **AI Review / root cause** with Claude. Your code or crash data leaves the server, so these are opt-in. Not yet run against the live Claude API. |
+
+## Install
+
+You need Docker and Node.js 18+ on the server (a laptop works for a trial).
+
+```bash
+npm install -g sentinel-cloud
+sentinel up                   # builds the image the first time, starts Sentinel, asks you to create the Owner account
+```
+
+Open the address it prints. From there:
+
+1. **Connect GitHub:** Settings, Connect GitHub (a short code; works behind a router). One-time: an owner saves the GitHub OAuth app's Client ID.
+2. **Deploy:** pick a repository from the list, or `sentinel deploy https://github.com/you/repo`.
+3. **Give it a domain:** Admin, Domain (or `sentinel domain cloudflare yourdomain.com`). Every app then gets `<app>.yourdomain.com` with HTTPS, and pushes deploy by themselves.
+4. **Invite your team:** Admin, Members. Developers deploy previews from their branches or forks; an owner approves production.
+
+Everything Sentinel keeps (database, keys, repositories, logs) is in one Docker volume, `sentinel-data`; `sentinel down` keeps it and `sentinel up` brings it all back. Secrets are generated on the first start. Prefer Compose? `docker compose up -d --build`. Sentinel starts and stops containers through the Docker socket of the machine it runs on, so install it on a server whose users you trust.
+
+**Limits of the Docker install:** canary and blue-green deploys need nginx and its traffic split, so they need Sentinel running directly on the host (see Setup below); the Cloudflare tunnel, previews, rollbacks, alerts and everything else work in Docker.
+
+## Solo or team
+
+One install, two ways to work. Sentinel starts **solo**: every deploy goes straight through. Inviting a second person turns it into a **team** (Admin, Members shows and switches it).
+
+| | Owner (founder, product manager) | Developer | Viewer |
+|---|---|---|---|
+| Deploy a **preview** from a branch | yes | yes, on apps they can reach, limited to the branches the owner allows (for example `dana/*`) | no |
+| Deploy, roll back or promote **production** | yes | no: **asks for approval** | no |
+| Environment variables | production, preview and shared | **preview only** | never sees values |
+| Approve or reject production requests | yes | no | no |
+
+- **Production branch:** `main` or `master` unless an app names its own. Every other branch is a preview with its own container and port; production is never touched by a preview.
+- **Approval:** with "Require approval" on (the default in a team), a push to the production branch, or a developer's deploy of it, waits as **awaiting approval** until an owner approves it.
+- **Forks:** a member connects their own fork (App, Settings, Forks) and adds a webhook in it. Each pushed branch becomes a preview named after them (`dana-feature`), built from the fork in its own folder with **only preview variables**. A push from a repository that is not connected is ignored.
+- **Variables** carry a scope: `production`, `preview` or `all`. A fork build gets only `preview`. Existing variables keep the scope `all`.
+
+## GitHub
+
+1. **Once, an owner:** create an OAuth app on GitHub (Settings, Developer settings, OAuth Apps), tick **Enable Device Flow**, and paste its Client ID in Sentinel (Settings, GitHub, or `sentinel github client-id <id>`).
+2. **Everyone:** Settings, **Connect GitHub** (or `sentinel github login`). GitHub shows a short code; type it at github.com/login/device. No public address and no callback are needed, so it works behind a router.
+3. **Import** a repository from the list (your own, shared with you, and your organizations'; forks included) or paste a link. The app uses the repository's own default branch, keeps the variables you entered, and the **push webhook is registered for you** once GitHub can reach the server (a connected domain does that).
+4. **Private repositories** are cloned with your GitHub account; the token reaches git through its environment only (never in a URL, a file or a log). A repository nobody can read fails with a clear reason: "connect GitHub with an account that can read it".
+
+Sentinel builds from the repository's **Dockerfile**, so there are no separate build or start commands.
+
+## Your own domain
+
+Buy a domain, connect it once, and every app gets its own address: `my-app.mycompany.com`. Previews of other branches get `branch--my-app.mycompany.com`, and the dashboard is `sentinel.mycompany.com`.
+
+**With Cloudflare (recommended).** Put the domain on Cloudflare (or buy it there), create an API token with *Account: Cloudflare Tunnel: Edit* and *Zone: DNS: Edit*, then either use **Admin, Domain** or:
+
+```bash
+sentinel domain cloudflare mycompany.com      # asks for the token
+sentinel domain                               # shows the status
+```
+
+Sentinel creates one tunnel for the server and one wildcard DNS record, starts `cloudflared`, and keeps the routes up to date after every deploy. No ports to open and no certificates to issue (Cloudflare serves HTTPS). It never overwrites a DNS record it did not create. Needs `cloudflared` installed (already in the Docker image).
+
+**With nginx.** Point `*.mycompany.com` at the server's IP, install nginx and certbot, and run `sentinel domain set mycompany.com`.
+
+**Your own domain for one app** (`shop.example.com`): `sentinel domain add my-app shop.example.com` prints a TXT record that proves the domain is yours; publish it, run `sentinel domain verify my-app shop.example.com`, and point the domain at the tunnel. Nothing is routed before it is verified, and a domain belongs to one app only.
 
 ## Honest limits
 
@@ -55,9 +117,9 @@ A problem in a check never fails your deploy.
 - **The status page has no uptime percentage:** Sentinel does not keep health-check history, so it reports incidents instead.
 - **CVE Gate** finds known vulnerabilities only.
 
-## Setup
+## Setup on the host (without Docker)
 
-Requirements: Node.js 18+, Docker, and a GitHub repository with a webhook. PM2 is recommended in production.
+Use this for canary and blue-green deploys (they need nginx), or if you prefer PM2. Requirements: Node.js 18+, Docker, git, and a GitHub repository. PM2 is recommended in production.
 
 ```bash
 npm install
@@ -152,3 +214,28 @@ The archive holds the built dashboard but never `.env`, `node_modules`, `repos/`
 ## License
 
 MIT
+
+## Canary and blue-green in Docker
+
+The Docker image carries its own nginx (running as the unprivileged user, state in `/data/nginx`). The Cloudflare tunnel sends every
+app hostname to it, so canary and blue-green deploys work in the Docker install exactly as on a host install. Apps deployed before this existed get their nginx block automatically the next time Sentinel starts (existing blocks are never touched). Without a tunnel,
+publish it with `sentinel up --http-port 80` and point your DNS at the server.
+
+## One Sentinel account for all your servers
+
+Run the central account service from the same image: `sentinel central up --public-url https://account.example.com` (port 4100, its own
+volume, no Docker socket; `--no-signup` once your people have accounts). Put it behind HTTPS. Then, on each Sentinel server:
+
+```bash
+sentinel link --central https://account.example.com   # shows a code; approve it while signed in to your account
+```
+
+After that the login page offers **Sign in with your Sentinel account**, and the account page lists all your servers with an Open
+button. A central account can only sign in to a server after a signed-in local user connected it (Admin, Central account): the
+account's email is never used to guess who someone is. The central service never sees passwords, secrets, code or logs, and every
+server keeps working on its own if it is down. `sentinel unlink` removes the link.
+
+## Desktop app
+
+`desktop/` is an Electron app that keeps a list of your Sentinel servers (this computer only) and opens each in its own isolated
+window. It ships in the npm package: `sentinel desktop` shows where it is and how to start it (`npm install && npm start` in that folder). It has not been packaged into installers yet.

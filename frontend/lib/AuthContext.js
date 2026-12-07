@@ -77,7 +77,7 @@ export function AuthProvider({ children }) {
   }, [access])
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, access, role, org: access?.org || null, can, refreshAccess: loadAccess }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, access, role, org: access?.org || null, mode: access?.mode || 'solo', can, refreshAccess: loadAccess }}>
       {children}
     </AuthContext.Provider>
   )

@@ -15,9 +15,11 @@ import {
 import api from '@/lib/api'
 import { useGuard, useAuth } from '@/lib/AuthContext'
 import { formatDate } from '@/lib/utils'
+import GithubConnect from '@/components/github/GithubConnect'
 
 const GITHUB_ERRORS = {
   not_authenticated: 'You must be signed in to connect GitHub.',
+  state_mismatch: 'That GitHub sign-in did not start from this browser, so it was refused. Please try again.',
   session_expired: 'Your session expired. Sign in again and retry.',
   callback_failed: 'Connecting GitHub failed. Please try again.',
   missing_code: 'GitHub did not return an authorization code.',
@@ -128,7 +130,7 @@ export default function SettingsPage() {
           <CardFooter className="border-t">
             {me.github_username
               ? <Button variant="outline" onClick={() => setConfirm(true)}>Disconnect</Button>
-              : <Button asChild><a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`}><Github /> Connect GitHub</a></Button>}
+              : <GithubConnect onConnected={() => api.getMe().then(setMe)} />}
           </CardFooter>
         </Card>
 

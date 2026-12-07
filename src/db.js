@@ -8,6 +8,9 @@ function getDb() {
   const Database = require('better-sqlite3');
   const dbPath = path.join(config.DATA_PATH, 'sentinel.db');
   db = new Database(dbPath);
+  // The database holds password hashes, encrypted secrets and the audit log: readable by its owner only. (SQLite gives
+  // the -wal and -shm files the same permissions.) Not done with a umask: that would also hit every app's source files.
+  try { require('fs').chmodSync(dbPath, 0o600); } catch { /* not ours to change (a read-only volume, another owner) */ }
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   initSchema();
@@ -182,6 +185,62 @@ function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_audit_scans_at ON audit_scans(at);
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (9)').run();
+  }
+
+  if (version < 10) {
+    // Team model (solo vs team, protected production, scoped env vars, member branch rules, fork sources).
+    const addColumn = (table, col, ddl) => {
+      const exists = db.prepare(`SELECT COUNT(*) as c FROM pragma_table_info('${table}') WHERE name = ?`).get(col).c > 0;
+      if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    };
+    // An install that already has several people is a team; a single user is solo.
+    addColumn('organizations', 'mode', "mode TEXT NOT NULL DEFAULT 'solo'");
+    if (db.prepare('SELECT COUNT(*) AS c FROM users').get().c > 1) db.prepare("UPDATE organizations SET mode = 'team'").run();
+    // Pushes to the production branch wait for an owner when this is 1.
+    addColumn('app_configs', 'require_approval', 'require_approval INTEGER NOT NULL DEFAULT 0');
+    addColumn('app_configs', 'production_branch', 'production_branch TEXT');
+    // Existing variables keep reaching every deploy ('all'); new ones are scoped explicitly.
+    addColumn('app_env_vars', 'scope', "scope TEXT NOT NULL DEFAULT 'all'");
+    // Branch prefixes a developer may deploy (JSON array). NULL = any non-production branch.
+    addColumn('app_access', 'branches', 'branches TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS app_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_name TEXT NOT NULL,
+        full_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        kind TEXT NOT NULL DEFAULT 'upstream',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_app_sources_repo ON app_sources(repo_name);
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (10)').run();
+  }
+
+  if (version < 11) {
+    // Server-wide settings: the base domain, Cloudflare connection (secrets are stored encrypted), and so on.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (11)').run();
+  }
+
+  if (version < 12) {
+    // Central accounts connected to local users (see services/centralService.js). Sign-in by central account only works for these.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS central_users (
+        central_user_id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL UNIQUE,
+        email TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (12)').run();
   }
 }
 

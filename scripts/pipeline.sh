@@ -14,9 +14,32 @@ BRANCH="${9:-main}"
 
 HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
+# Where this deploy's code lives under repos/<app>/ ("source", or "source-<slug>" for a fork). It becomes a folder
+# name, so only that shape is accepted.
+SOURCE_SUBDIR="${SOURCE_SUBDIR:-source}"
+case "$SOURCE_SUBDIR" in
+    source|source-[a-z0-9]*) ;;
+    *) echo "[ERROR] invalid SOURCE_SUBDIR" >&2; exit 1 ;;
+esac
+case "$SOURCE_SUBDIR" in *[!a-z0-9-]*) echo "[ERROR] invalid SOURCE_SUBDIR" >&2; exit 1 ;; esac
+export SOURCE_SUBDIR
+
 IS_PREVIEW=false
-if [ "$BRANCH" != "main" ]; then
-    IS_PREVIEW=true
+PREVIEW_SLUG=""
+if [ -n "${PRODUCTION_BRANCH:-}" ]; then
+    # The app names its own production branch.
+    [ "$BRANCH" = "$PRODUCTION_BRANCH" ] || IS_PREVIEW=true
+else
+    case "$BRANCH" in
+        main|master) ;;
+        *) IS_PREVIEW=true ;;
+    esac
+fi
+if [ "$IS_PREVIEW" = true ]; then
+    # Same rules as slugify() in src/services/previewNaming.js (a test keeps them identical).
+    PREVIEW_SLUG=$(printf '%s' "$BRANCH" | sed 's/[^a-zA-Z0-9-]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//' | tr '[:upper:]' '[:lower:]' | cut -c1-40 | sed 's/-$//')
+    [ -n "$PREVIEW_SLUG" ] || PREVIEW_SLUG="branch"
+    export PREVIEW_SLUG
 fi
 
 validate_args "REPO_NAME" "$REPO_NAME" "DEPLOYMENT_ID" "$DEPLOYMENT_ID" "REPO_URL" "$REPO_URL" "COMMIT_HASH" "$COMMIT_HASH" "HOST_PORT" "$HOST_PORT" "CONTAINER_PORT" "$CONTAINER_PORT" "HEALTH_PATH" "$HEALTH_PATH"
@@ -43,7 +66,11 @@ run_step() {
   local label="$1"
   shift
   log_info "Step: $label"
-  timeout "$STEP_TIMEOUT" "$@" || {
+  # GNU timeout is missing on macOS (coreutils installs it as gtimeout); without either, run with no time limit.
+  local TIMEOUT_BIN=""
+  if command -v timeout >/dev/null 2>&1; then TIMEOUT_BIN=timeout
+  elif command -v gtimeout >/dev/null 2>&1; then TIMEOUT_BIN=gtimeout; fi
+  ${TIMEOUT_BIN:+$TIMEOUT_BIN "$STEP_TIMEOUT"} "$@" || {
     local rc=$?
     if [ "$rc" = "124" ]; then
       log_error "Step '$label' timed out after ${STEP_TIMEOUT}s"
@@ -93,7 +120,7 @@ fi
 } > "$LOCK_FILE"
 
 log_info "Stage 1: Cloning/pulling repository"
-run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$DEPLOYMENT_ID" "$BRANCH" || {
+run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$DEPLOYMENT_ID" "${GIT_BRANCH:-$BRANCH}" || {
     log_error "Clone/pull failed"
     update_state "FAILED_AT_CLONE"
     exit 1
@@ -144,6 +171,13 @@ else
         log_info "Canary rollout started — Sentinel takes it from here (see the app's Deploy strategy tab)"
         exit 0
     fi
+    if [ "$DEPLOY_EXIT" -ne 0 ] && [ "$IS_PREVIEW" = true ]; then
+        # A failed preview is removed; there is nothing to roll back and production must stay untouched.
+        log_error "Preview deploy failed — removing the preview container (production is untouched)"
+        docker rm -f "${REPO_NAME}-pv-${PREVIEW_SLUG}" >/dev/null 2>&1 || true
+        update_state "FAILED_AT_DEPLOY"
+        exit 1
+    fi
     if [ "$DEPLOY_EXIT" -ne 0 ]; then
         log_error "Deploy failed"
         update_state "FAILED_AT_DEPLOY"
@@ -157,6 +191,12 @@ else
     log_info "Stage 4: Verifying deployment health"
     VERIFY_EXIT=0
     run_step "Verify" ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "$HEALTH_URL" || VERIFY_EXIT=$?
+    if [ "$VERIFY_EXIT" -ne 0 ] && [ "$IS_PREVIEW" = true ]; then
+        log_error "Preview verification failed — removing the preview container (production is untouched)"
+        docker rm -f "${REPO_NAME}-pv-${PREVIEW_SLUG}" >/dev/null 2>&1 || true
+        update_state "FAILED_AT_VERIFY"
+        exit 1
+    fi
     if [ "$VERIFY_EXIT" -ne 0 ]; then
         log_error "Verification failed — starting rollback"
         update_state "FAILED_AT_VERIFY"
@@ -179,7 +219,8 @@ import sys,json
 try:
     d=json.load(sys.stdin)
     cds=d.get('custom_domains',{})
-    print(','.join(cds.keys()))
+    # only domains whose owner has been proven (TXT record) are routed
+    print(','.join(k for k,v in cds.items() if isinstance(v,dict) and v.get('verified')))
 except: print('')
 " 2>/dev/null || echo "")
     if [ -n "$CUSTOM_DOMAINS" ]; then
@@ -188,21 +229,41 @@ except: print('')
     fi
 fi
 
-if [ "$IS_PREVIEW" = true ]; then
-    BASE_DOMAIN="${BASE_DOMAIN:-vinoth-sntl.uk}"
-    PREVIEW_SLUG=$(echo "$BRANCH" | sed 's/[^a-zA-Z0-9-]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//' | tr '[:upper:]' '[:lower:]')
-    PREVIEW_DOMAIN="${PREVIEW_SLUG}--$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]').${BASE_DOMAIN}"
+# How this app gets its address (set by Sentinel: services/domainService.js routingMode):
+#   tunnel  Cloudflare tunnel: Sentinel pushes the routes itself; no nginx, no certificate (Cloudflare serves HTTPS)
+#   nginx   nginx on this server (+ certbot)
+#   none    no base domain set: the app stays on its port (Admin, Domain sets one up)
+BASE_DOMAIN="${BASE_DOMAIN:-}"
+ROUTING_MODE="${ROUTING_MODE:-nginx}"
+[ -n "$BASE_DOMAIN" ] || ROUTING_MODE="none"
+REPO_LOWER=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+
+NGINX_DOMAIN=""
+if [ "$ROUTING_MODE" = "none" ]; then
+    log_info "No base domain is set (Admin, Domain): $REPO_NAME is reachable on port $HOST_PORT"
+elif [ "$IS_PREVIEW" = true ]; then
+    PREVIEW_DOMAIN="${PREVIEW_SLUG}--${REPO_LOWER}.${BASE_DOMAIN}"
     log_info "Preview domain: $PREVIEW_DOMAIN"
-    NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo "")
+    if [ "$ROUTING_MODE" = "tunnel" ]; then
+        NGINX_DOMAIN="$PREVIEW_DOMAIN"
+        # In the Docker install the tunnel points at nginx inside the container (INTERNAL_NGINX=1), so it needs a server block
+        [ "${INTERNAL_NGINX:-0}" = "1" ] && { run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" >/dev/null || log_warn "Could not configure nginx for the preview"; }
+    else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo ""); fi
 else
-    NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "" || echo "")
+    if [ "$ROUTING_MODE" = "tunnel" ]; then
+        NGINX_DOMAIN="${REPO_LOWER}.${BASE_DOMAIN}"
+        # Docker install: nginx inside the container sits between the tunnel and the app, which is what makes canary and
+        # blue-green possible there ("main" records this config for Canary).
+        [ "${INTERNAL_NGINX:-0}" = "1" ] && { run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$NGINX_DOMAIN" main >/dev/null || log_warn "Could not configure nginx: canary and blue-green are unavailable for this app"; }
+    else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "" || echo ""); fi
 fi
 
 SSL_ENABLED=0
+[ "$ROUTING_MODE" = "tunnel" ] && [ -n "$NGINX_DOMAIN" ] && SSL_ENABLED=1   # HTTPS is terminated by Cloudflare
 if [ -n "$NGINX_DOMAIN" ]; then
-    log_info "Nginx configured for domain: $NGINX_DOMAIN"
+    log_info "Address: $NGINX_DOMAIN (routing: $ROUTING_MODE)"
 
-    if [ "$IS_PREVIEW" = false ]; then
+    if [ "$IS_PREVIEW" = false ] && [ "$ROUTING_MODE" != "tunnel" ]; then
         # Stage 6: Provision SSL certificate (non-blocking — HTTP fallback)
         log_info "Stage 6: Provisioning SSL certificate for $NGINX_DOMAIN"
         update_state "SSL_PROVISIONING"
@@ -276,12 +337,16 @@ sys.stdout.write(json.dumps({
             log_warn "Failed to build domain JSON payload"
         fi
     fi
+elif [ "$ROUTING_MODE" = "none" ]; then
+    log_info "Deployment healthy; no domain configured"
 else
     log_warn "Nginx config generation failed — deployment still healthy but may not be accessible via domain"
 fi
 
 if [ "$IS_SENTINEL" = false ]; then
-    docker system prune -f --filter "until=24h" 2>/dev/null || true
+    # Only Sentinel's own leftovers: images built by build.sh carry the sentinel.managed label. A global
+    # `docker system prune` would also delete other projects' stopped containers, networks and images on this host.
+    docker image prune -f --filter "label=sentinel.managed=true" --filter "until=24h" >/dev/null 2>&1 || true
 fi
 
 log_info "Pipeline completed successfully for $REPO_NAME"

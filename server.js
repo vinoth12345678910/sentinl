@@ -50,6 +50,8 @@ let server;
 function shutdown(signal) {
   console.log(`Received ${signal}, shutting down gracefully...`);
   try { require('./src/services/tunnelService').stopAllForShutdown(); } catch { /* none running */ }
+  try { require('./src/services/nodeTunnel').stop(); } catch { /* not running */ }
+  try { require('./src/services/centralService').stopHeartbeat(); } catch { /* not running */ }
   server.close(() => {
     console.log('Server closed');
     process.exit(0);
@@ -103,6 +105,9 @@ seedAdmin().then(() => {
   // Canary rollouts in progress (also after a restart): probe, widen, promote or abort.
   require('./src/services/canaryService').startWatcher();
   require('./src/services/tunnelService').startAll().catch(() => {});
+  // Docker install: give apps deployed before nginx was in the image their server block, then start the tunnel
+  require('./src/services/domainService').reconcileNginx().catch(() => []).then(() => require('./src/services/cloudflareService').startOnBoot()).catch(() => {});
+  try { require('./src/services/centralService').startHeartbeat(); } catch { /* not linked */ }
   require('./src/services/nodeLogService').startCollector();
 
   server = app.listen(config.PORT, (err) => {

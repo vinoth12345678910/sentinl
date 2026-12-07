@@ -34,6 +34,12 @@ export default function LoginPage() {
   const router = useRouter()
   // Only the very first account can be created here. Everyone else joins through an invite link from the owner.
   const [signupOpen, setSignupOpen] = useState(true)
+  const [central, setCentral] = useState(false)
+  useEffect(() => {
+    api.getCentralPublic().then(c => setCentral(!!(c && c.linked))).catch(() => {})
+    const m = new URLSearchParams(window.location.search).get('central')
+    if (m) setError(m)
+  }, [])
   useEffect(() => {
     api.getSignupStatus().then(s => { if (s && s.open === false) setSignupOpen(false) }).catch(() => {})
   }, [])
@@ -191,6 +197,13 @@ export default function LoginPage() {
                     {!loading && <ArrowRight className="w-4 h-4" />}
                   </button>
                 </motion.form>
+              </AnimatePresence>
+              {isLogin && central && (
+                <a href={api.centralStartUrl()} className="btn-ink mt-4 w-full justify-center !py-4 text-[16px] cursor-pointer">
+                  Sign in with your Sentinel account
+                </a>
+              )}
+              <AnimatePresence>
               </AnimatePresence>
             </div>
           </div>

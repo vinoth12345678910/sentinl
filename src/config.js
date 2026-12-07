@@ -4,6 +4,9 @@ const path = require('path');
 
 dotenv.config();
 
+// Persistent secrets and safe-by-default switches (see services/defaults.js). Must run before anything reads them.
+require('./services/defaults').applyDefaults();
+
 if (!process.env.GITHUB_WEBHOOK_SECRET) {
   console.error('FATAL: GITHUB_WEBHOOK_SECRET environment variable is required');
   process.exit(1);
@@ -35,7 +38,8 @@ const config = {
   SCRIPTS_PATH: scriptsPath,
   DATA_PATH: process.env.DATA_PATH || path.join(__dirname, '../data'),
   BACKEND_URL: process.env.BACKEND_URL || 'http://localhost:3000',
-  BASE_DOMAIN: process.env.BASE_DOMAIN || 'vinoth-sntl.uk',
+  // The domain apps get subdomains of: BASE_DOMAIN, or the one saved from the dashboard/CLI. "" = none set.
+  get BASE_DOMAIN() { return require('./services/settingsService').baseDomain(); },
 };
 
 module.exports = config;

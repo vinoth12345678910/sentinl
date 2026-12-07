@@ -94,7 +94,38 @@ class ApiClient {
   revokeInvite(id) { return this.delete(`/invites/${encodeURIComponent(id)}`) }
   describeInvite(token) { return this.get(`/invites/${encodeURIComponent(token)}`) }
   getAppAccess(name) { return this.get(`/apps/${encodeURIComponent(name)}/access`) }
-  setAppAccess(name, userIds) { return this.put(`/apps/${encodeURIComponent(name)}/access`, { user_ids: userIds }) }
+  // branches (optional): { "<member id>": ["alice/*", "hotfix"] }. Omitted = keep each member's current rules.
+  setAppAccess(name, userIds, branches) { return this.put(`/apps/${encodeURIComponent(name)}/access`, { user_ids: userIds, ...(branches ? { branches } : {}) }) }
+  setOrgMode(mode) { return this.patch('/orgs/me', { mode }) }
+
+  // ---- Domain: base domain, Cloudflare, custom domains ----
+  // ---- Central account ----
+  getCentralPublic() { return this.get('/central/public') }
+  getCentralStatus() { return this.get('/central/status') }
+  startCentralLink(body) { return this.post('/central/link/start', body || {}) }
+  pollCentralLink() { return this.post('/central/link/poll') }
+  unlinkCentral() { return this.delete('/central') }
+  connectCentralAccount() { return this.post('/central/connect') }
+  disconnectCentralAccount() { return this.delete('/central/connect') }
+  centralStartUrl() { return `${API_BASE}/central/start` }
+  getDomainSettings() { return this.get('/settings/domain') }
+  setBaseDomain(baseDomain) { return this.put('/settings/domain', { base_domain: baseDomain }) }
+  connectCloudflare(apiToken, baseDomain) { return this.post('/settings/cloudflare', { api_token: apiToken, base_domain: baseDomain }) }
+  syncCloudflare() { return this.post('/settings/cloudflare/sync') }
+  disconnectCloudflare(cleanup) { return this.delete(`/settings/cloudflare${cleanup ? '?cleanup=1' : ''}`) }
+  addDomain(name, domain) { return this.post(`/apps/${encodeURIComponent(name)}/domains`, { domain }) }
+  verifyDomain(name, domain) { return this.post(`/apps/${encodeURIComponent(name)}/domains/${encodeURIComponent(domain)}/verify`) }
+  removeDomain(name, domain) { return this.delete(`/apps/${encodeURIComponent(name)}/domains/${encodeURIComponent(domain)}`) }
+
+  // ---- Team model: protected production, approvals, forks ----
+  getProtection(name) { return this.get(`/apps/${encodeURIComponent(name)}/protection`) }
+  setProtection(name, data) { return this.put(`/apps/${encodeURIComponent(name)}/protection`, data) }
+  listRequests(name) { return this.get(`/apps/${encodeURIComponent(name)}/requests`) }
+  approveRequest(name, id) { return this.post(`/apps/${encodeURIComponent(name)}/deployments/${encodeURIComponent(id)}/approve`) }
+  rejectRequest(name, id, reason) { return this.post(`/apps/${encodeURIComponent(name)}/deployments/${encodeURIComponent(id)}/reject`, reason ? { reason } : {}) }
+  listSources(name) { return this.get(`/apps/${encodeURIComponent(name)}/sources`) }
+  addSource(name, fullName) { return this.post(`/apps/${encodeURIComponent(name)}/sources`, { full_name: fullName }) }
+  removeSource(name, id) { return this.delete(`/apps/${encodeURIComponent(name)}/sources/${encodeURIComponent(id)}`) }
 
   async refreshToken() {
     try {
@@ -124,7 +155,8 @@ class ApiClient {
   listDeployments(params) { return this.get('/deployments', params) }
   triggerDeploy(name, data) { return this.post(`/apps/${encodeURIComponent(name)}/deploy`, data) }
   listEnvVars(name) { return this.get(`/apps/${encodeURIComponent(name)}/env`) }
-  setEnvVar(name, key, value) { return this.post(`/apps/${encodeURIComponent(name)}/env`, { key, value }) }
+  // scope (optional): 'production' | 'preview' | 'all'. Omitted = the server's default for this person and mode.
+  setEnvVar(name, key, value, scope) { return this.post(`/apps/${encodeURIComponent(name)}/env`, { key, value, ...(scope ? { scope } : {}) }) }
   deleteEnvVar(name, key) { return this.delete(`/apps/${encodeURIComponent(name)}/env/${encodeURIComponent(key)}`) }
   getDeploymentLogs(id) { return this.get(`/deployments/${encodeURIComponent(id)}/logs`) }
   listProjects() { return this.get('/projects') }
@@ -167,6 +199,11 @@ class ApiClient {
   deleteUser(id) { return this.delete(`/users/${encodeURIComponent(id)}`) }
   getGithubRepos() { return this.get('/github/repos') }
   importGithubRepo(data) { return this.post('/apps/import', data) }
+  getGithubStatus() { return this.get('/github/status') }
+  startGithubDevice() { return this.post('/github/device/start') }
+  pollGithubDevice(session) { return this.post('/github/device/poll', { session }) }
+  setGithubClientId(clientId) { return this.put('/settings/github', { client_id: clientId }) }
+  ensureWebhook(name) { return this.post(`/apps/${encodeURIComponent(name)}/webhook`) }
   disconnectGithub() { return this.post('/auth/github/disconnect') }
 
   // ---- Safe rollout, Pre-flight Guard, Flight Recorder, alerts, security add-ons ----

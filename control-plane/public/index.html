@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinel account</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#111}
+input,button{font:inherit;padding:9px 12px;margin:4px 0;border:2px solid #111;border-radius:8px}
+input{width:100%;box-sizing:border-box}button{background:#FF4F00;color:#fff;cursor:pointer;width:auto}
+button.ghost{background:#fff;color:#111}.card{border:2px solid #111;border-radius:12px;padding:14px;margin:12px 0}
+.err{color:#b00020}.ok{color:#0a7d33}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+</style></head><body>
+<h1>Sentinel account</h1><p id="msg"></p><div id="app"></div>
+<script>
+const $=(s)=>document.querySelector(s), params=new URLSearchParams(location.search);
+const say=(t,c)=>{$('#msg').className=c||'';$('#msg').textContent=t||''};
+async function api(m,p,b){const r=await fetch(p,{method:m,headers:{'content-type':'application/json'},body:b?JSON.stringify(b):undefined,credentials:'same-origin'});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||r.status);return d}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function loginView(){
+  $('#app').innerHTML=`<div class="card"><h3>Sign in</h3><input id="e" type="email" placeholder="Email"><input id="p" type="password" placeholder="Password">
+  <input id="n" placeholder="Your name (only to create an account)"><button id="in">Sign in</button> <button id="up" class="ghost">Create account</button></div>`;
+  const go=async(kind)=>{try{const b={email:$('#e').value,password:$('#p').value,name:$('#n').value};await api('POST','/api/'+kind,b);
+    const next=params.get('next'); if(next&&next.startsWith('/sso/')) location.href=next; else main()}catch(e){say(e.message,'err')}};
+  $('#in').onclick=()=>go('login');$('#up').onclick=()=>go('signup');
+}
+async function main(){
+  let me;try{me=await api('GET','/api/me')}catch{return loginView()}
+  const code=params.get('code')||'';
+  $('#app').innerHTML=`<p>Signed in as <b>${esc(me.account.email)}</b> <button class="ghost" id="out">Sign out</button></p>
+  <div class="card"><h3>Link a server</h3><p>Run <code>sentinel link</code> on your server, then enter the code it shows.</p>
+  <input id="c" placeholder="XXXX-XXXX" value="${esc(code)}"><button id="pv">Check code</button><div id="pvr"></div></div>
+  <h3>Your servers</h3><div id="list"></div>`;
+  $('#out').onclick=async()=>{await api('POST','/api/logout');loginView()};
+  $('#pv').onclick=async()=>{try{const d=await api('GET','/api/link/preview?code='+encodeURIComponent($('#c').value));
+    $('#pvr').innerHTML=`<p>Link <b>${esc(d.name)}</b> (${esc(d.url)}) to your account? <button id="ok">Yes, link it</button></p>`;
+    $('#ok').onclick=async()=>{try{await api('POST','/api/link/approve',{user_code:$('#c').value});say('Linked. You can close this tab.','ok');$('#pvr').textContent='';list()}catch(e){say(e.message,'err')}}}catch(e){say(e.message,'err')}};
+  list(); if(code)$('#pv').click();
+}
+async function list(){const {instances}=await api('GET','/api/instances');
+  $('#list').innerHTML=instances.length?instances.map(i=>`<div class="card"><span class="dot" style="background:${i.online?'#0a7d33':'#999'}"></span><b>${esc(i.name)}</b>
+  <div>${esc(i.url)} · ${i.apps??'?'} apps · ${esc(i.version||'')}</div>
+  <a href="${esc(i.url)}/central/start"><button>Open</button></a> <button class="ghost" data-rm="${esc(i.id)}">Remove</button></div>`).join(''):'<p>No servers yet.</p>';
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(confirm('Remove this server from your account?')){await api('DELETE','/api/instances/'+b.dataset.rm);list()}})}
+main();
+</script></body></html>

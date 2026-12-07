@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Sentinel</title>
+<style>body{font:15px system-ui;margin:20px;color:#111}h1{margin:0 0 12px}input,button{font:inherit;padding:8px 10px;border:2px solid #111;border-radius:8px}
+button{background:#FF4F00;color:#fff;cursor:pointer}button.g{background:#fff;color:#111}.row{border:2px solid #111;border-radius:12px;padding:10px;margin:8px 0;display:flex;gap:8px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:#999}.on{background:#0a7d33}.grow{flex:1;min-width:0}small{color:#555;display:block;overflow:hidden;text-overflow:ellipsis}.err{color:#b00020}</style></head>
+<body><h1>Your Sentinel servers</h1><div id="list"></div>
+<h3>Add a server</h3><input id="n" placeholder="Name (optional)"> <input id="u" placeholder="https://sentinel.example.com" size="28"> <button id="add">Add</button>
+<p id="e" class="err"></p><script src="app.js"></script></body></html>

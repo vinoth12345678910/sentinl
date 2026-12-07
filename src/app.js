@@ -50,16 +50,15 @@ app.use('/', webhookRoutes);
 
 app.use(express.json({ limit: '1mb' }));
 
-// Local dev only: in production nginx strips the /sentinel base path before
-// proxying here. Without nginx, strip it ourselves so the Next export loads.
-if (process.env.NODE_ENV !== 'production') {
-  app.use((req, res, next) => {
-    if (req.url === '/sentinel' || req.url.startsWith('/sentinel/') || req.url.startsWith('/sentinel?')) {
-      req.url = req.url.slice('/sentinel'.length) || '/';
-    }
-    next();
-  });
-}
+// The dashboard lives under the /sentinel base path. Behind nginx the prefix is already removed before it gets here;
+// without nginx (Docker, the Cloudflare tunnel, development) we remove it ourselves. Harmless when it is not there,
+// so this no longer depends on NODE_ENV (which also decides how safe cookies are).
+app.use((req, res, next) => {
+  if (req.url === '/sentinel' || req.url.startsWith('/sentinel/') || req.url.startsWith('/sentinel?')) {
+    req.url = req.url.slice('/sentinel'.length) || '/';
+  }
+  next();
+});
 
 // Access policy (services/policy.js): who may call what. Deny by default.
 app.use(enforcePolicy);
@@ -86,6 +85,9 @@ app.use('/', auditLogRoutes);
 app.use('/', require('./routes/trail'));
 app.use('/', require('./routes/keys'));
 app.use('/', require('./routes/tunnel'));
+app.use('/', require('./routes/team'));
+app.use('/', require('./routes/settings'));
+app.use('/', require('./routes/central'));
 app.use('/', require('./routes/nodeLogs'));
 app.use('/', require('./routes/auditScan'));
 app.use('/', require('./routes/overview'));
@@ -108,6 +110,7 @@ app.get('/dashboard/apps', (req, res) => res.sendFile(path.join(frontendOut, 'da
 app.get('/dashboard/apps/:name', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/apps/[name].html')));
 app.get('/dashboard/apps/:name/deployments/:id', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/apps/[name]/deployments/[id].html')));
 app.get('/dashboard/create', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/create.html')));
+app.get('/dashboard/import', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/import.html')));
 app.get('/dashboard/settings', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/settings.html')));
 app.get('/dashboard/teams', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/teams.html')));
 app.get('/dashboard/monitoring', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/monitoring.html')));
@@ -129,6 +132,7 @@ app.get('/admin/security', (req, res) => res.sendFile(path.join(frontendOut, 'ad
 app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit.html')));
 app.get('/admin/trail', (req, res) => res.sendFile(path.join(frontendOut, 'admin/trail.html')));
 app.get('/admin/keys', (req, res) => res.sendFile(path.join(frontendOut, 'admin/keys.html')));
+app.get('/admin/domain', (req, res) => res.sendFile(path.join(frontendOut, 'admin/domain.html')));
 app.get('/admin/nodelogs', (req, res) => res.sendFile(path.join(frontendOut, 'admin/nodelogs.html')));
 app.get('/admin/audit-scan', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit-scan.html')));
 

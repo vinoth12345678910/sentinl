@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/router'
 import {
   LayoutDashboard, Boxes, FolderKanban, Activity, Settings, Users, Gauge, UserCog, History, ScrollText,
-  ShieldCheck, KeyRound, LogOut, ChevronsUpDown, ChevronRight,
+  ShieldCheck, KeyRound, LogOut, ChevronsUpDown, ChevronRight, Globe,
 } from 'lucide-react'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -47,6 +47,8 @@ const NAV = [
       { label: 'Activity', href: '/admin/trail', icon: History, perm: 'trail.view' },
       { label: 'Server logs', href: '/admin/nodelogs', icon: ScrollText, perm: 'node.view' },
       { label: 'Security audit', href: '/admin/audit-scan', icon: ShieldCheck, perm: 'node.view' },
+      { label: 'Domain', href: '/admin/domain', icon: Globe, perm: 'settings.manage' },
+      { label: 'Central account', href: '/admin/central', icon: Globe, perm: 'settings.manage' },
       { label: 'Keys', href: '/admin/keys', icon: KeyRound, perm: 'keys.manage' },
     ],
   },

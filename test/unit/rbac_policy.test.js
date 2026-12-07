@@ -70,7 +70,7 @@ t('every rule is well formed and only asks for permissions that exist', () => {
 t('only the routes that must be public are public', () => {
   const pub = policy.TABLE.filter(([, , s]) => s === 'public').map(([m, p]) => `${m} ${p}`).sort();
   assert.deepStrictEqual(pub, [
-    'GET /api-docs', 'GET /auth/github', 'GET /auth/github/callback', 'GET /auth/signup-status', 'GET /health',
+    'GET /api-docs', 'GET /auth/github', 'GET /auth/github/callback', 'GET /auth/signup-status', 'GET /central/callback', 'GET /central/public', 'GET /central/start', 'GET /health',
     'GET /invites/:token', 'GET /metrics', 'GET /rollback-links/:token', 'GET /status/:repoName',
     'POST /auth/login', 'POST /auth/logout', 'POST /auth/refresh', 'POST /auth/register',
     'POST /rollback-links/:token', 'POST /webhook',

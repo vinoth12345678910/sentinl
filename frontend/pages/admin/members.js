@@ -135,7 +135,7 @@ function InviteDialog({ open, onOpenChange, apps, onCreated }) {
 
 export default function AdminMembersPage() {
   const { user, loading: authLoading } = useGuard()
-  const { can, org, refreshAccess } = useAuth()
+  const { can, org, mode, refreshAccess } = useAuth()
   const [members, setMembers] = useState(null)
   const [invites, setInvites] = useState([])
   const [apps, setApps] = useState([])
@@ -268,6 +268,24 @@ export default function AdminMembersPage() {
             </ul>
           )}
         </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>How you work</CardTitle>
+          <CardDescription>
+            Solo: every deploy goes straight through. Team: developers deploy previews from their own branches or forks, and an owner approves production.
+            Inviting someone switches to Team by itself.
+          </CardDescription>
+        </CardHeader>
+        <CardFooter className="gap-2">
+          {['solo', 'team'].map(m => (
+            <Button key={m} variant={mode === m ? 'default' : 'outline'} disabled={mode === m}
+              onClick={async () => { try { await api.setOrgMode(m); toast.success(m === 'team' ? 'Team rules are on' : 'Back to solo'); refreshAccess() } catch (e) { toast.error(e.message) } }}>
+              {m === 'solo' ? 'Solo' : 'Team'}
+            </Button>
+          ))}
+        </CardFooter>
       </Card>
 
       <Card className="mt-6">

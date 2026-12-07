@@ -1,0 +1,26 @@
+# Sentinel with Docker Compose (the same thing `sentinel up` does).
+#
+#   docker compose up -d --build
+#   open http://localhost:3000/sentinel     the first account you create becomes the Owner
+#
+# All state lives in the "sentinel-data" volume. Secrets are generated on the first start and kept there.
+# Sentinel controls this machine's Docker through the socket: that is how it builds and runs your apps.
+services:
+  sentinel:
+    build: .
+    image: sentinel:latest
+    container_name: sentinel
+    restart: unless-stopped
+    ports:
+      - "3000:3000"          # use "127.0.0.1:3000:3000" once your domain is connected
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sentinel-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # environment:
+    #   PUBLIC_URL: https://sentinel.example.com      # an address GitHub can reach (a connected domain sets this itself)
+    #   ALLOWED_HOSTS: sentinel.example.com           # extra host names (bare IP addresses are always accepted)
+
+volumes:
+  sentinel-data:

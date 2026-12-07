@@ -57,6 +57,9 @@ async function reload() {
 
 // ---- the upstream block -----------------------------------------------------------------------------------------
 
+/** Where the apps' ports are reachable from nginx: this machine, or the host when Sentinel runs in a container. */
+function upstreamHost() { return process.env.APP_UPSTREAM_HOST || '127.0.0.1'; }
+
 function validPort(p) {
   return Number.isInteger(p) && p >= 1 && p <= 65535;
 }
@@ -71,15 +74,16 @@ function renderUpstream({ name, stablePort, canaryPort, canaryPercent }) {
   const p = Number(canaryPercent);
   if (!Number.isInteger(p) || p < 0 || p > 100) throw new TrafficError('INVALID', 'canaryPercent must be a whole number from 0 to 100');
   const servers = [];
+  const host = upstreamHost();
   if (p === 0) {
-    servers.push(`    server 127.0.0.1:${stablePort};`);
+    servers.push(`    server ${host}:${stablePort};`);
   } else if (p === 100) {
     if (!validPort(canaryPort)) throw new TrafficError('INVALID', 'Invalid canary port');
-    servers.push(`    server 127.0.0.1:${canaryPort};`);
+    servers.push(`    server ${host}:${canaryPort};`);
   } else {
     if (!validPort(canaryPort)) throw new TrafficError('INVALID', 'Invalid canary port');
-    servers.push(`    server 127.0.0.1:${stablePort} weight=${100 - p};`);
-    servers.push(`    server 127.0.0.1:${canaryPort} weight=${p};`);
+    servers.push(`    server ${host}:${stablePort} weight=${100 - p};`);
+    servers.push(`    server ${host}:${canaryPort} weight=${p};`);
   }
   return `${BEGIN}\nupstream ${name} {\n${servers.join('\n')}\n}\n${END}`;
 }

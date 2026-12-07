@@ -43,6 +43,9 @@ const TABLE = [
   ['POST', '/auth/login', 'public'],
   ['POST', '/auth/refresh', 'public'],
   ['POST', '/auth/logout', 'public'],
+  ['GET', '/central/public', 'public'],                             // is a central account linked? (login page)
+  ['GET', '/central/start', 'public'],                              // begins the sign-in; the control plane and a state cookie guard the way back
+  ['GET', '/central/callback', 'public'],                           // signed token + state + cookie are verified inside
   ['GET', '/auth/signup-status', 'public'],
   ['GET', '/auth/github', 'public'],
   ['GET', '/auth/github/callback', 'public'],
@@ -60,10 +63,17 @@ const TABLE = [
   ['GET', '/projects', 'auth'],
   ['GET', '/projects/:id', 'auth'],
   ['GET', '/github/repos', 'auth'],
+  ['GET', '/github/status', 'auth'],
+  ['POST', '/github/device/start', 'auth'],                         // each person connects their own GitHub account
+  ['POST', '/github/device/poll', 'auth'],
   ['POST', '/auth/github/disconnect', 'auth'],
   ['GET', '/monitoring/health', 'auth'],
   ['GET', '/teams', 'auth'],
   ['GET', '/teams/:id', 'auth'],
+  ['GET', '/central/status', 'auth'],
+  ['POST', '/central/connect', 'auth'],                             // each person connects their own central account
+  ['DELETE', '/central/connect', 'auth'],
+  ['GET', '/settings/domain', 'auth'],                              // no secrets: the base domain and the routing status
 
   // ---- organization level ---------------------------------------------------------------------------------------
   ['POST', '/apps/import', org('app.create')],
@@ -84,6 +94,14 @@ const TABLE = [
   ['GET', '/trail', org('trail.view')],
   ['GET', '/overview/admin', org('trail.view')],
   ['GET', '/trail/export', org('trail.view')],
+  ['POST', '/central/link/start', org('settings.manage')],
+  ['POST', '/central/link/poll', org('settings.manage')],
+  ['DELETE', '/central', org('settings.manage')],
+  ['PUT', '/settings/domain', org('settings.manage')],
+  ['PUT', '/settings/github', org('settings.manage')],
+  ['POST', '/settings/cloudflare', org('settings.manage')],
+  ['POST', '/settings/cloudflare/sync', org('settings.manage')],
+  ['DELETE', '/settings/cloudflare', org('settings.manage')],
   ['GET', '/keys', org('keys.manage')],
   ['POST', '/keys/rotate', org('keys.manage')],
   ['GET', '/users', org('members.manage')],
@@ -123,10 +141,10 @@ const TABLE = [
   ['GET', '/deployments/:id/logs/stream', { perm: 'app.view', app: repoOfDeployment('id'), sse: true }],
 
   // ---- app: deploy -----------------------------------------------------------------------------------------------
-  ['POST', '/apps/:repoName/deploy', app('app.deploy')],
-  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback', app('app.deploy')],
-  ['POST', '/apps/:repoName/rollback', app('app.deploy')],
-  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback-token', app('app.deploy')],
+  ['POST', '/apps/:repoName/deploy', app('app.deploy')],               // production branch inside: see teamService.deployDecision
+  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/rollback', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback-token', app('app.deploy.production')],
   ['POST', '/apps/:repoName/preflight', app('app.deploy')],
   ['POST', '/autopsies/:id/explain', { perm: 'app.deploy', app: repoOfAutopsy }],
 
@@ -145,6 +163,9 @@ const TABLE = [
   ['POST', '/apps/:repoName/custom-domains/:domain', app('app.manage')],
   ['DELETE', '/apps/:repoName/custom-domains/:domain', app('app.manage')],
   ['POST', '/apps/:repoName/domains', app('app.manage')],
+  ['POST', '/apps/:repoName/webhook', app('app.manage')],
+  ['POST', '/apps/:repoName/domains/:id/verify', app('app.manage')],
+  ['POST', '/apps/:repoName/custom-domains/:domain/verify', app('app.manage')],
   ['DELETE', '/apps/:repoName/domains/:id', app('app.manage')],
   ['PUT', '/apps/:repoName/alerts', app('app.manage')],
   ['POST', '/apps/:repoName/alerts/test', app('app.manage')],
@@ -164,10 +185,20 @@ const TABLE = [
   ['GET', '/apps/:repoName/strategy', app('app.view')],
   ['PUT', '/apps/:repoName/strategy', app('app.manage')],
   ['GET', '/apps/:repoName/canary', app('app.view')],
-  ['POST', '/apps/:repoName/canary/promote', app('app.deploy')],
-  ['POST', '/apps/:repoName/canary/abort', app('app.deploy')],
-  ['POST', '/apps/:repoName/bluegreen/switch', app('app.deploy')],
+  ['POST', '/apps/:repoName/canary/promote', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/canary/abort', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/bluegreen/switch', app('app.deploy.production')],
   ['POST', '/apps/:repoName/canary/begin', app('app.admin')],   // pipeline key only (checked in the route)
+
+  // ---- team model: protected production, forks, requests ------------------------------------------------------------
+  ['GET', '/apps/:repoName/protection', app('app.view')],
+  ['PUT', '/apps/:repoName/protection', app('app.deploy.production')],
+  ['GET', '/apps/:repoName/sources', app('app.view')],
+  ['POST', '/apps/:repoName/sources', app('app.manage')],
+  ['DELETE', '/apps/:repoName/sources/:id', app('app.manage')],
+  ['GET', '/apps/:repoName/requests', app('app.view')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/approve', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/reject', app('app.deploy.production')],
 
   // ---- who can reach an app ---------------------------------------------------------------------------------------
   ['GET', '/apps/:repoName/access', org('members.manage')],

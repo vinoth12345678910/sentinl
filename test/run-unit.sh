@@ -47,6 +47,17 @@ run bash test/unit/preflight_stage.test.sh
 run bash test/unit/build.test.sh
 run bash test/unit/release.test.sh
 run bash test/unit/deploy_e2e.test.sh
+run node test/unit/defaults.test.js
+run node test/unit/team_model.test.js
+run node test/unit/domains_cloudflare.test.js
+run node test/unit/github_flow.test.js
+run node test/unit/central_account.test.js
+run node desktop/test/instances.test.js
+run node test/unit/nginx_reconcile.test.js
+run bash test/unit/package.test.sh
+run bash test/unit/fork_source.test.sh
+run node test/unit/preview_isolation.test.js
+run bash test/unit/preview_isolation.test.sh
 run node test/unit/quarantine_e2e.test.js
 run node test/unit/chaos_e2e.test.js
 

@@ -5,23 +5,44 @@ set -euo pipefail
 REPO_NAME="$1"
 HOST_PORT="$2"
 DOMAIN="${3:-}"
+# 4th argument "main" = this is the app's own config (record it for Canary) even though the domain is given explicitly
+CONF_KIND="${4:-}"
+LISTEN_PORT="${NGINX_LISTEN_PORT:-80}"
+UPSTREAM_HOST="${APP_UPSTREAM_HOST:-127.0.0.1}"
 
 validate_args "REPO_NAME" "$REPO_NAME" "HOST_PORT" "$HOST_PORT"
 
-# If domain not explicitly provided, auto-generate from repo name
+# If domain not explicitly provided, auto-generate from repo name and the base domain (Admin, Domain)
 if [ -z "$DOMAIN" ]; then
-    BASE_DOMAIN="${BASE_DOMAIN:-vinoth-sntl.uk}"
+    if [ -z "${BASE_DOMAIN:-}" ]; then
+        log_error "No domain given and no base domain is set: nothing to configure"
+        exit 1
+    fi
     DOMAIN=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')."$BASE_DOMAIN"
 fi
 
 log_info "Generating Nginx config for $DOMAIN → localhost:$HOST_PORT"
 
-NGINX_AVAILABLE="/etc/nginx/sites-available"
-NGINX_ENABLED="/etc/nginx/sites-enabled"
+NGINX_AVAILABLE="${NGINX_SITES_AVAILABLE:-/etc/nginx/sites-available}"
+NGINX_ENABLED="${NGINX_SITES_ENABLED:-/etc/nginx/sites-enabled}"
 CONFIG_FILE="sentinel-$(echo "$DOMAIN" | sed 's/[^a-zA-Z0-9-]/-/g').conf"
 CONFIG_PATH="$NGINX_AVAILABLE/$CONFIG_FILE"
 
 mkdir -p "$NGINX_AVAILABLE" "$NGINX_ENABLED" || { log_error "Cannot create nginx config directories"; exit 1; }
+
+# A name no app owns must not be answered by whichever app happens to sort first: give it a plain 404.
+CATCHALL="$NGINX_AVAILABLE/00-sentinel-catchall.conf"
+if [ ! -f "$CATCHALL" ]; then
+    cat > "$CATCHALL" <<CATCHEOF
+# Sentinel: requests for a hostname that no app owns get a plain 404
+server {
+    listen $LISTEN_PORT;
+    server_name _;
+    return 404;
+}
+CATCHEOF
+    ln -sf "$CATCHALL" "$NGINX_ENABLED/00-sentinel-catchall.conf"
+fi
 
 # Build server_name with all domains
 SERVER_NAME="$DOMAIN"
@@ -46,12 +67,12 @@ cat > "$CONFIG_PATH" <<CFGEOF
 # Generated on $(date)
 # sentinel-upstream-begin
 upstream $UPSTREAM_NAME {
-    server 127.0.0.1:$HOST_PORT;
+    server $UPSTREAM_HOST:$HOST_PORT;
 }
 # sentinel-upstream-end
 
 server {
-    listen 80;
+    listen $LISTEN_PORT;
     server_name $SERVER_NAME;
 
     client_max_body_size 50M;
@@ -72,17 +93,21 @@ CFGEOF
 ln -sf "$CONFIG_PATH" "$NGINX_ENABLED/$CONFIG_FILE"
 
 # Remember where the app's main config lives, so Canary can find it. (Previews pass an explicit domain: skipped.)
-if [ -z "${3:-}" ] && [ -d "$REPOS_DIR/$REPO_NAME" ]; then
+if { [ -z "${3:-}" ] || [ "$CONF_KIND" = "main" ]; } && [ -d "$REPOS_DIR/$REPO_NAME" ]; then
     echo "$CONFIG_PATH" > "$REPOS_DIR/$REPO_NAME/nginx_conf.txt" 2>/dev/null || log_warn "Could not record the nginx config path (Canary will not be available)"
 fi
 
-nginx -t > /dev/null 2>&1 || {
+${NGINX_TEST_CMD:-nginx -t} > /dev/null 2>&1 || {
     log_error "Nginx config test failed for $DOMAIN"
     rm -f "$NGINX_ENABLED/$CONFIG_FILE"
     exit 1
 }
 
-systemctl reload nginx >/dev/null 2>/dev/null || nginx -s reload >/dev/null 2>/dev/null || log_warn "Could not reload nginx — reload manually"
+if [ -n "${NGINX_RELOAD_CMD:-}" ]; then
+    ${NGINX_RELOAD_CMD} >/dev/null 2>&1 || log_warn "Could not reload nginx — reload manually"
+else
+    systemctl reload nginx >/dev/null 2>/dev/null || nginx -s reload >/dev/null 2>/dev/null || log_warn "Could not reload nginx — reload manually"
+fi
 
 log_info "Nginx config live: http://$DOMAIN → localhost:$HOST_PORT"
 echo "$DOMAIN"

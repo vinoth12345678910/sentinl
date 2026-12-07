@@ -27,7 +27,28 @@ fi
 
 log_info "Starting clone/pull for $REPO_NAME"
 
-PATH_DIR="$REPOS_DIR/$REPO_NAME/source"
+# Turn git's error into something a person can act on, report it as the deployment's failure reason, and stop.
+# (The GitHub token, when there is one, reaches git through the environment, so it can never appear in this output.)
+clone_fail() {
+    local raw="$1" reason detail
+    # The line that says what went wrong: the first "fatal:"/"error:" line, else the last non-empty one.
+    detail="$(printf '%s\n' "$raw" | grep -m1 -E '^(fatal|error):' || printf '%s\n' "$raw" | grep -v '^$' | tail -1)"
+    case "$raw" in
+        *"could not read Username"*|*"Authentication failed"*|*"Repository not found"*|*"terminal prompts disabled"*|*"returned error: 403"*|*"returned error: 401"*|*"Could not read from remote repository"*)
+            reason="Could not access the repository. It may not exist, or it is private: connect GitHub (Settings) with an account that can read it." ;;
+        *"Could not resolve host"*|*"Failed to connect"*|*"Connection timed out"*)
+            reason="Could not reach GitHub from this server." ;;
+        *"couldn't find remote ref"*|*"did not match any file"*|*"Remote branch"*"not found"*|*"pathspec"*)
+            reason="That branch was not found in the repository." ;;
+        *)
+            reason="Could not get the code: $(printf '%s' "$detail" | cut -c1-160)" ;;
+    esac
+    log_error "$reason"
+    update_state "FAILED_AT_CLONE" "$reason"
+    exit 1
+}
+
+PATH_DIR="$REPOS_DIR/$REPO_NAME/${SOURCE_SUBDIR:-source}"
 LOG_DIR="$REPOS_DIR/$REPO_NAME/logs"
 mkdir -p "$LOG_DIR" || { update_state "FAILED_AT_CLONE" "Cannot create log directory"; exit 1; }
 LOG_FILE="$LOG_DIR/sentinel.log"
@@ -36,12 +57,12 @@ if [ -d "$PATH_DIR" ]; then
     log_info "Repository exists. Pulling latest changes"
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [$DEPLOYMENT_ID] Repository already exists. Pulling latest changes of repo:$REPO_NAME" >> "$LOG_FILE" || true
 
-    cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE"; exit 1; }
-    git fetch origin || { update_state "FAILED_AT_CLONE"; exit 1; }
-    git checkout "$BRANCH" || { update_state "FAILED_AT_CLONE"; exit 1; }
-    git reset --hard "origin/$BRANCH" || { update_state "FAILED_AT_CLONE"; exit 1; }
+    cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
+    OUT=$(git fetch origin 2>&1) || clone_fail "$OUT"
+    OUT=$(git checkout "$BRANCH" 2>&1) || clone_fail "$OUT"
+    OUT=$(git reset --hard "origin/$BRANCH" 2>&1) || clone_fail "$OUT"
     if [ "$HAS_VALID_HASH" = true ]; then
-        git checkout "$COMMIT_HASH" || { update_state "FAILED_AT_CLONE"; exit 1; }
+        OUT=$(git checkout "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
     fi
 
 else
@@ -49,14 +70,14 @@ else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [$DEPLOYMENT_ID] Repository does not exist. Cloning of repo:$REPO_NAME" >> "$LOG_FILE" || true
 
     mkdir -p "$REPOS_DIR/$REPO_NAME" || { update_state "FAILED_AT_CLONE" "Cannot create repo directory"; exit 1; }
-    git clone "$REPO_URL" "$PATH_DIR" || { update_state "FAILED_AT_CLONE"; exit 1; }
+    OUT=$(git clone "$REPO_URL" "$PATH_DIR" 2>&1) || { rm -rf "$PATH_DIR"; clone_fail "$OUT"; }
 
-    cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE"; exit 1; }
+    cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
     if [ -n "$BRANCH" ]; then
-        git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" "origin/$BRANCH" || { update_state "FAILED_AT_CLONE"; exit 1; }
+        git checkout "$BRANCH" >/dev/null 2>&1 || { OUT=$(git checkout -b "$BRANCH" "origin/$BRANCH" 2>&1) || clone_fail "$OUT"; }
     fi
     if [ "$HAS_VALID_HASH" = true ]; then
-        git checkout "$COMMIT_HASH" || { update_state "FAILED_AT_CLONE"; exit 1; }
+        OUT=$(git checkout "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
     fi
 fi
 

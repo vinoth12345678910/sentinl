@@ -1,4 +1,5 @@
-// Manual app setup: a repository URL plus build settings, then environment variables. Data: POST /github/import.
+// Manual app setup: a repository URL plus a few settings, then environment variables. Data: POST /apps/import.
+// Sentinel builds from the repository's Dockerfile, so there are no build or start commands.
 import { useState } from 'react'
 import { useRouter } from 'next/router'
 import { Plus, Trash2, Rocket } from 'lucide-react'
@@ -26,7 +27,7 @@ function Field({ id, label, hint, ...props }) {
 export default function CreatePage() {
   useGuard()
   const router = useRouter()
-  const [f, setF] = useState({ name: '', repo: '', branch: 'main', build: '', start: '', port: '3000', health: '/health' })
+  const [f, setF] = useState({ name: '', repo: '', branch: '', port: '3000', health: '/health' })
   const [env, setEnv] = useState([{ key: '', value: '' }])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -46,9 +47,7 @@ export default function CreatePage() {
       await api.importGithubRepo({
         repo_name: name,
         repo_url: f.repo.trim().replace(/\/$/, ''),
-        branch: f.branch.trim() || 'main',
-        build_command: f.build.trim() || undefined,
-        start_command: f.start.trim() || undefined,
+        branch: f.branch.trim() || undefined, // empty: the repository's default branch
         container_port: parseInt(f.port, 10) || 3000,
         health_path: f.health.trim() || '/health',
         env: Object.keys(vars).length ? vars : undefined,
@@ -80,8 +79,6 @@ export default function CreatePage() {
             <CardDescription>Leave the commands empty to use the Dockerfile in the repository.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <Field id="build" label="Build command" placeholder="npm install && npm run build" value={f.build} onChange={set('build')} className="font-mono" />
-            <Field id="start" label="Start command" placeholder="npm start" value={f.start} onChange={set('start')} className="font-mono" />
             <Field id="port" label="Container port" placeholder="3000" inputMode="numeric" value={f.port} onChange={set('port')} />
             <Field id="health" label="Health check path" placeholder="/health" value={f.health} onChange={set('health')} hint="Sentinel calls this to know the app is up." />
           </CardContent>
