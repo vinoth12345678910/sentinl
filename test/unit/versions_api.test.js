@@ -176,8 +176,9 @@ t('preflight dry-run with GUARD_ENV_DRIFT=1 flags only the variables the app doe
   const { getDb } = require('../../src/db');
   getDb().prepare("INSERT OR REPLACE INTO app_env_vars (repo_name, key, value_encrypted) VALUES ('myapp', 'SESSION_SECRET', 'not-a-real-ciphertext')").run();
   try {
+    process.env.GUARD_ENV_DRIFT = '0'; // the check is on by default now: switching it off must still work
     const off = await api('POST', '/apps/myapp/preflight');
-    assert.strictEqual(off.body.env_drift, undefined, 'off by default');
+    assert.strictEqual(off.body.env_drift, undefined, 'off when switched off');
     process.env.GUARD_ENV_DRIFT = '1';
     const r = await api('POST', '/apps/myapp/preflight');
     assert.strictEqual(r.status, 200);

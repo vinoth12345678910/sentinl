@@ -55,7 +55,7 @@ const appConfigService = require('../../src/services/appConfigService');
 
   // ---- ports ------------------------------------------------------------------------------------------------
   await check('allocatePort never returns Sentinel\'s own port or anything below 4000', async () => {
-    const p = await allocatePort('newapp', { start: 3000, isPortFree: async () => true });
+    const p = await allocatePort('newapp', { start: 3000, isPortFree: async () => true, publishedPorts: async () => new Set() });
     assert(p >= START);
     assert.notStrictEqual(p, 4000, 'PORT=4000 is Sentinel itself in this test');
     assert.strictEqual(p, 4001);
@@ -64,7 +64,7 @@ const appConfigService = require('../../src/services/appConfigService');
   await check('allocatePort skips ports used by other apps and previews', async () => {
     appConfigService.createAppConfig('other', 'https://github.com/a/other.git');
     appConfigService.updateAppConfig('other', { host_port: 4001, previews: { feat: { host_port: 4002 } } });
-    const p = await allocatePort('newapp', { isPortFree: async () => true });
+    const p = await allocatePort('newapp', { isPortFree: async () => true, publishedPorts: async () => new Set() });
     assert.strictEqual(p, 4003);
   });
 
