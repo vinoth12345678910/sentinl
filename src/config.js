@@ -4,6 +4,9 @@ const path = require('path');
 
 dotenv.config();
 
+// Persistent secrets and safe-by-default switches (see services/defaults.js). Must run before anything reads them.
+require('./services/defaults').applyDefaults();
+
 if (!process.env.GITHUB_WEBHOOK_SECRET) {
   console.error('FATAL: GITHUB_WEBHOOK_SECRET environment variable is required');
   process.exit(1);

@@ -65,13 +65,39 @@ function serverUrl(flags) {
   return raw.replace(/\/+$/, '');
 }
 
-async function api(method, endpoint, { body, flags = {}, auth = true } = {}) {
+// The server sends the long-lived session in an httpOnly `refreshToken` cookie. The CLI keeps it (mode 600 file)
+// and uses it to get a new 15-minute access token, so a login lasts days instead of 15 minutes.
+function refreshTokenFrom(headers) {
+  const all = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [headers.get('set-cookie') || ''];
+  for (const c of all) {
+    const m = /(?:^|[,;\s])refreshToken=([^;,\s]+)/.exec(c || '');
+    if (m) return m[1];
+  }
+  return null;
+}
+
+async function renewSession(flags) {
+  const cfg = loadConfig();
+  if (!cfg.refreshToken) return false;
+  try {
+    const res = await fetch(`${serverUrl(flags)}/auth/refresh`, { method: 'POST', headers: { Cookie: `refreshToken=${cfg.refreshToken}` } });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    if (!data || !data.accessToken) return false;
+    // The server rotates the refresh token on every use: keep the new one.
+    saveConfig({ token: data.accessToken, refreshToken: refreshTokenFrom(res.headers) || cfg.refreshToken });
+    return true;
+  } catch { return false; }
+}
+
+async function api(method, endpoint, { body, flags = {}, auth = true, capture, retried = false } = {}) {
   const cfg = loadConfig();
   const headers = {};
+  let usingToken = false;
   if (auth) {
     const key = process.env.SENTINEL_API_KEY || flags['api-key'];
     if (key) headers['x-api-key'] = key;
-    else if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+    else if (cfg.token) { headers.Authorization = `Bearer ${cfg.token}`; usingToken = true; }
     else throw new Error('Not logged in. Run `sentinel login` or `sentinel signup` first.');
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -80,6 +106,10 @@ async function api(method, endpoint, { body, flags = {}, auth = true } = {}) {
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (capture) capture.refreshToken = refreshTokenFrom(res.headers);
+  if (res.status === 401 && usingToken && !retried && await renewSession(flags)) {
+    return api(method, endpoint, { body, flags, auth, capture, retried: true });
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = new Error(data?.message || `HTTP ${res.status} on ${method} ${endpoint}`);
@@ -194,10 +224,11 @@ async function cmdLogin(pos, flags) {
   const url = (pos[0] || flags.url || loadConfig().url || DEFAULT_URL).replace(/\/+$/, '');
   const username = flags.username || await ask('Username: ');
   const password = flags.password || await ask('Password: ', true);
-  const res = await api('POST', '/auth/login', { body: { username, password }, flags: { ...flags, url }, auth: false });
+  const capture = {};
+  const res = await api('POST', '/auth/login', { body: { username, password }, flags: { ...flags, url }, auth: false, capture });
   const token = res.accessToken || res.token;
   if (!token) die('Server did not return an access token');
-  saveConfig({ url, token, username: res.user?.username || username });
+  saveConfig({ url, token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
   console.log(`Logged in as ${res.user?.username || username} (${res.user?.role || 'member'}) at ${url}`);
 }
 
@@ -207,10 +238,11 @@ async function cmdSignup(pos, flags) {
   const email = flags.email || await ask('Email: ');
   const password = flags.password || await ask('Password (8+ chars): ', true);
   const body = { username, email, password };
-  if (flags.invite) body.invite_token = flags.invite;
-  const res = await api('POST', '/auth/register', { body, flags: { ...flags, url }, auth: false });
+  if (flags.invite) body.invite = flags.invite; // the API reads `invite` (routes/auth.js)
+  const capture = {};
+  const res = await api('POST', '/auth/register', { body, flags: { ...flags, url }, auth: false, capture });
   const token = res.accessToken || res.token;
-  if (token) saveConfig({ url, token, username: res.user?.username || username });
+  if (token) saveConfig({ url, token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
   console.log(`Signed up as ${res.user?.username || username} (${res.user?.role || 'owner'}) at ${url}`);
 }
 

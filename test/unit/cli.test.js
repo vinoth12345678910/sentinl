@@ -99,6 +99,44 @@ t('CLI signup, status, apps, env set/list/del, autopsies, and deploy --no-wait w
   assert.ok(dep.stdout.includes('Deployment: deploy-demo-'));
 });
 
+t('CLI keeps a refresh token and renews an expired access token by itself', async () => {
+  const cfgFile = path.join(CFG_DIR, 'config.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  assert.ok(cfg.refreshToken, 'signup/login must store the refresh token');
+  assert.strictEqual(fs.statSync(cfgFile).mode & 0o777, 0o600, 'config file must stay private');
+
+  // As if the 15-minute access token had expired:
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, token: 'expired.invalid.token' }));
+  const apps = await runCli(['apps']);
+  assert.strictEqual(apps.status, 0, apps.stderr);
+  const renewed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  assert.notStrictEqual(renewed.token, 'expired.invalid.token', 'access token was not renewed');
+  assert.ok(renewed.refreshToken && renewed.refreshToken !== cfg.refreshToken, 'refresh token must rotate');
+
+  // Refresh token gone: a clear failure, not a hang or a crash.
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...renewed, token: 'expired.invalid.token', refreshToken: null }));
+  const lost = await runCli(['apps']);
+  assert.notStrictEqual(lost.status, 0);
+  fs.writeFileSync(cfgFile, JSON.stringify(renewed)); // leave a good session for later tests
+});
+
+t('CLI signup --invite sends the invite the API expects', async () => {
+  const owner = JSON.parse(fs.readFileSync(path.join(CFG_DIR, 'config.json'), 'utf8'));
+  const inv = await fetch(`${base}/invites`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'viewer' }),
+  });
+  assert.strictEqual(inv.status, 201, 'invite creation');
+  const { token } = await inv.json();
+  const dir2 = path.join(TMP, 'cfg2');
+  const su = await runCli(['signup', base, '--username', 'invitee', '--email', 'i@example.test', '--password', 'password123', '--invite', token], { SENTINEL_CONFIG_DIR: dir2 });
+  assert.strictEqual(su.status, 0, su.stderr);
+  assert.ok(su.stdout.includes('viewer'), su.stdout);
+  const none = await runCli(['signup', base, '--username', 'noinvite', '--email', 'n@example.test', '--password', 'password123'], { SENTINEL_CONFIG_DIR: path.join(TMP, 'cfg3') });
+  assert.notStrictEqual(none.status, 0, 'signup without an invite must still be refused');
+});
+
 (async () => {
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));

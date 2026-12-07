@@ -30,19 +30,19 @@ GitHub push (main)
 | **Roles, members and invites** | One organization with Owner, Developer and Viewer roles, invite links, per-app access, and one access table that every route must be listed in (unlisted routes are refused). Role changes and removals take effect at once. |
 | **Public status page** | Optional, off by default: whether the app is up and a short incident list. No logs, variables or commits are ever shown. |
 
-### Safety add-ons (all off by default and fail open)
+### Safety add-ons
 
-A problem in a check never fails your deploy.
+The first three are on by default (set the variable yourself to opt out). A crash inside a check never fails your deploy; only a real finding does, in `block` mode.
 
 | Switch | Add-on |
 |---|---|
-| `GUARD_MODE=warn\|block` | **Pre-flight Guard:** leaked secrets and risky Dockerfile lines before the build. `warn` (default) never stops a deploy; `block` stops it with `FAILED_AT_PREFLIGHT`. |
+| `GUARD_MODE=block\|warn\|off` | **Pre-flight Guard:** leaked secrets and risky Dockerfile lines before the build. `block` (default) stops the deploy with `FAILED_AT_PREFLIGHT`; `warn` only logs findings. |
 | `GUARD_CVE=1` | **CVE Gate:** known-vulnerable dependencies, checked against osv.dev (only package names and versions leave the server). |
 | `GUARD_ENV_DRIFT=1` | **Env Drift:** warns about environment variables the code reads that are not set. |
-| `SAFE_ROLLOUT=1` | **Safe Rollout:** the new version starts on a spare port and replaces the live one only if it passes health checks. |
+| `SAFE_ROLLOUT=1` (default) | **Safe Rollout:** the new version starts on a spare port and replaces the live one only if it passes health checks. `SAFE_ROLLOUT=0` turns it off. |
 | `CHAOS_DRILL=1` | **Chaos Drill:** kills the app on purpose and measures recovery. |
 | Quarantine (always available) | Freezes a compromised app, cuts its network and saves evidence first. |
-| `AUDIT_CHAIN=1` + `AUDIT_CHAIN_KEY` | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. |
+| `AUDIT_CHAIN=1` (default) | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. The key is generated into `data/secrets.json`. |
 | `AI_REVIEW=1`, `AI_ROOT_CAUSE=1` | **AI Review / root cause** with Claude. Your code or crash data leaves the server, so these are opt-in. Not yet run against the live Claude API. |
 
 ## Honest limits
