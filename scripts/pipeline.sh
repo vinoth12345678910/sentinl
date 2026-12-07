@@ -244,10 +244,17 @@ if [ "$ROUTING_MODE" = "none" ]; then
 elif [ "$IS_PREVIEW" = true ]; then
     PREVIEW_DOMAIN="${PREVIEW_SLUG}--${REPO_LOWER}.${BASE_DOMAIN}"
     log_info "Preview domain: $PREVIEW_DOMAIN"
-    if [ "$ROUTING_MODE" = "tunnel" ]; then NGINX_DOMAIN="$PREVIEW_DOMAIN"
+    if [ "$ROUTING_MODE" = "tunnel" ]; then
+        NGINX_DOMAIN="$PREVIEW_DOMAIN"
+        # In the Docker install the tunnel points at nginx inside the container (INTERNAL_NGINX=1), so it needs a server block
+        [ "${INTERNAL_NGINX:-0}" = "1" ] && { run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" >/dev/null || log_warn "Could not configure nginx for the preview"; }
     else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo ""); fi
 else
-    if [ "$ROUTING_MODE" = "tunnel" ]; then NGINX_DOMAIN="${REPO_LOWER}.${BASE_DOMAIN}"
+    if [ "$ROUTING_MODE" = "tunnel" ]; then
+        NGINX_DOMAIN="${REPO_LOWER}.${BASE_DOMAIN}"
+        # Docker install: nginx inside the container sits between the tunnel and the app, which is what makes canary and
+        # blue-green possible there ("main" records this config for Canary).
+        [ "${INTERNAL_NGINX:-0}" = "1" ] && { run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$NGINX_DOMAIN" main >/dev/null || log_warn "Could not configure nginx: canary and blue-green are unavailable for this app"; }
     else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "" || echo ""); fi
 fi
 

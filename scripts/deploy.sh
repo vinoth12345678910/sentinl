@@ -87,7 +87,7 @@ if { [ "$DEPLOY_STRATEGY" = "canary" ] || [ "$DEPLOY_STRATEGY" = "bluegreen" ]; 
             CANARY_OK=1
             docker run "${RUN_OPTS[@]}" "$IMAGE_TAG" >/dev/null || CANARY_OK=0
             if [ "$CANARY_OK" = "1" ]; then
-                ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "http://localhost:$CANARY_PORT$HEALTH_PATH" || CANARY_OK=0
+                ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "http://${HEALTH_HOST:-localhost}:$CANARY_PORT$HEALTH_PATH" || CANARY_OK=0
             fi
             if [ "$CANARY_OK" != "1" ]; then
                 docker rm -f "$CANARY_NAME" >/dev/null 2>&1 || true

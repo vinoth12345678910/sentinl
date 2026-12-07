@@ -180,6 +180,8 @@ function upArgs({ name, image, port, bind, flags }) {
     '-v', `${flags.volume || VOLUME}:/data`,
     '--add-host=host.docker.internal:host-gateway',
   ];
+  // Without a Cloudflare tunnel, publish the nginx inside the container (apps are served by hostname from there)
+  if (flags['http-port']) args.push('-p', `${bind}:${Number(flags['http-port'])}:8080`);
   if (flags['public-url']) args.push('-e', `PUBLIC_URL=${flags['public-url']}`);
   if (flags['allowed-hosts']) args.push('-e', `ALLOWED_HOSTS=${flags['allowed-hosts']}`);
   if (flags['admin-user'] && flags['admin-pass']) args.push('-e', `ADMIN_USERNAME=${flags['admin-user']}`, '-e', `ADMIN_PASSWORD=${flags['admin-pass']}`);
@@ -195,6 +197,7 @@ async function cmdUp(flags) {
   const bind = flags.bind || '0.0.0.0';
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) die('Invalid --name');
   if (flags.volume && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(flags.volume)) die('Invalid --volume');
+  if (flags['http-port'] !== undefined && !(Number(flags['http-port']) >= 1 && Number(flags['http-port']) <= 65535)) die('Invalid --http-port');
   if (!/^[0-9a-fA-F:.]+$/.test(bind)) die('Invalid --bind: use an IP address such as 127.0.0.1');
 
   ensureImage(image, flags);
@@ -416,6 +419,30 @@ async function cmdTunnel(pos, flags) {
 // sentinel github login                connect your GitHub account with a device code (works behind NAT)
 // sentinel github client-id <id>       (owner) save the GitHub OAuth app's Client ID once
 // sentinel github webhook <app>        (re)register the push webhook for an app
+async function cmdLink(pos, flags) {
+  const [action = 'link'] = pos;
+  if (action === 'status') {
+    const s = await api('GET', '/central/status', { flags });
+    console.log(s.linked ? `Linked as "${s.name}" (${s.url || 'no public address'}), ${s.connected_accounts} connected account(s)` : `Not linked${s.pending ? ' (a link code is waiting for approval)' : ''}.`);
+    if (s.central_url) console.log(`Central service: ${s.central_url}`);
+    return;
+  }
+  if (action === 'unlink') {
+    await api('DELETE', '/central', { flags });
+    return console.log('Unlinked. Local logins are unchanged.');
+  }
+  const f = await api('POST', '/central/link/start', { body: { central: flags.central, name: flags.name, url: flags.url }, flags });
+  console.log(`\nOpen ${f.verification_url}\nand confirm the code:\n\n    ${f.user_code}\n\nWaiting for approval...`);
+  const until = Date.now() + f.expires_in * 1000;
+  while (Date.now() < until) {
+    await sleep((f.interval + 0.3) * 1000);
+    const r = await api('POST', '/central/link/poll', { flags });
+    if (r.state === 'linked') return console.log('Linked. People can now use "Sign in with your Sentinel account" (connect it under Admin, Central account).');
+    if (r.state === 'expired') break;
+  }
+  die('The code expired. Run `sentinel link` again.');
+}
+
 async function cmdGithub(pos, flags) {
   const [action = 'status', a] = pos;
   if (action === 'status') {
@@ -586,8 +613,10 @@ function showHelp() {
   console.log(`sentinel-cloud — Self-hosted mini-cloud CLI
 
 Usage:
-  sentinel up [--port 3000] [--bind 127.0.0.1] [--volume name] [--public-url https://..] [--no-signup]
+  sentinel up [--port 3000] [--bind 127.0.0.1] [--volume name] [--public-url https://..] [--http-port 80] [--no-signup]
                                                        Start Sentinel in Docker (builds the image the first time)
+  sentinel link [--central https://..] [--name n] [--url https://..]   Link this server to your Sentinel account (status: sentinel link status)
+  sentinel unlink                                      Remove that link
   sentinel build [--rebuild]                           Build the Docker image from the source in this package
   sentinel down                                        Stop Sentinel (your data is kept)
   sentinel status                                      Show server health and login status
@@ -627,6 +656,8 @@ async function main() {
     case 'tunnel': return await cmdTunnel(rest, flags);
     case 'domain': return await cmdDomain(rest, flags);
     case 'github': return await cmdGithub(rest, flags);
+    case 'link': return await cmdLink(['link', ...rest], flags);
+    case 'unlink': return await cmdLink(['unlink'], flags);
     case 'logs': return await cmdLogs(rest, flags);
     case 'env': return await cmdEnv(rest, flags);
     case 'autopsies': return await cmdAutopsies(rest, flags);

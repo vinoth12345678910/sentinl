@@ -163,12 +163,14 @@ function buildIngress() {
   const rules = new Map();
   if (base) rules.set(`sentinel.${base}`, `http://localhost:${config.PORT}`);
   const domainService = require('./domainService');
+  // Docker install: nginx inside the container routes by hostname and does the canary traffic split
+  const viaNginx = domainService.internalNginx() ? `http://localhost:${process.env.NGINX_LISTEN_PORT || 8080}` : null;
   for (const app of appConfigService.getAllAppConfigs()) {
     if (app.host_port) {
-      for (const h of domainService.routedDomains(app)) if (!rules.has(h)) rules.set(h, `http://${upstream}:${app.host_port}`);
+      for (const h of domainService.routedDomains(app)) if (!rules.has(h)) rules.set(h, viaNginx || `http://${upstream}:${app.host_port}`);
     }
     for (const p of Object.values(app.previews || {})) {
-      if (p && p.domain && p.host_port && !rules.has(p.domain.toLowerCase())) rules.set(p.domain.toLowerCase(), `http://${upstream}:${p.host_port}`);
+      if (p && p.domain && p.host_port && !rules.has(p.domain.toLowerCase())) rules.set(p.domain.toLowerCase(), viaNginx || `http://${upstream}:${p.host_port}`);
     }
   }
   const ingress = [...rules.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([hostname, service]) => ({ hostname, service }));

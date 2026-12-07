@@ -5,6 +5,10 @@ set -euo pipefail
 REPO_NAME="$1"
 HOST_PORT="$2"
 DOMAIN="${3:-}"
+# 4th argument "main" = this is the app's own config (record it for Canary) even though the domain is given explicitly
+CONF_KIND="${4:-}"
+LISTEN_PORT="${NGINX_LISTEN_PORT:-80}"
+UPSTREAM_HOST="${APP_UPSTREAM_HOST:-127.0.0.1}"
 
 validate_args "REPO_NAME" "$REPO_NAME" "HOST_PORT" "$HOST_PORT"
 
@@ -29,10 +33,10 @@ mkdir -p "$NGINX_AVAILABLE" "$NGINX_ENABLED" || { log_error "Cannot create nginx
 # A name no app owns must not be answered by whichever app happens to sort first: give it a plain 404.
 CATCHALL="$NGINX_AVAILABLE/00-sentinel-catchall.conf"
 if [ ! -f "$CATCHALL" ]; then
-    cat > "$CATCHALL" <<'CATCHEOF'
+    cat > "$CATCHALL" <<CATCHEOF
 # Sentinel: requests for a hostname that no app owns get a plain 404
 server {
-    listen 80;
+    listen $LISTEN_PORT;
     server_name _;
     return 404;
 }
@@ -63,12 +67,12 @@ cat > "$CONFIG_PATH" <<CFGEOF
 # Generated on $(date)
 # sentinel-upstream-begin
 upstream $UPSTREAM_NAME {
-    server 127.0.0.1:$HOST_PORT;
+    server $UPSTREAM_HOST:$HOST_PORT;
 }
 # sentinel-upstream-end
 
 server {
-    listen 80;
+    listen $LISTEN_PORT;
     server_name $SERVER_NAME;
 
     client_max_body_size 50M;
@@ -89,7 +93,7 @@ CFGEOF
 ln -sf "$CONFIG_PATH" "$NGINX_ENABLED/$CONFIG_FILE"
 
 # Remember where the app's main config lives, so Canary can find it. (Previews pass an explicit domain: skipped.)
-if [ -z "${3:-}" ] && [ -d "$REPOS_DIR/$REPO_NAME" ]; then
+if { [ -z "${3:-}" ] || [ "$CONF_KIND" = "main" ]; } && [ -d "$REPOS_DIR/$REPO_NAME" ]; then
     echo "$CONFIG_PATH" > "$REPOS_DIR/$REPO_NAME/nginx_conf.txt" 2>/dev/null || log_warn "Could not record the nginx config path (Canary will not be available)"
 fi
 

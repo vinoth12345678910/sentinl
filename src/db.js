@@ -228,6 +228,20 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (11)').run();
   }
+
+  if (version < 12) {
+    // Central accounts connected to local users (see services/centralService.js). Sign-in by central account only works for these.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS central_users (
+        central_user_id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL UNIQUE,
+        email TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (12)').run();
+  }
 }
 
 function initSchema() {

@@ -43,6 +43,9 @@ const TABLE = [
   ['POST', '/auth/login', 'public'],
   ['POST', '/auth/refresh', 'public'],
   ['POST', '/auth/logout', 'public'],
+  ['GET', '/central/public', 'public'],                             // is a central account linked? (login page)
+  ['GET', '/central/start', 'public'],                              // begins the sign-in; the control plane and a state cookie guard the way back
+  ['GET', '/central/callback', 'public'],                           // signed token + state + cookie are verified inside
   ['GET', '/auth/signup-status', 'public'],
   ['GET', '/auth/github', 'public'],
   ['GET', '/auth/github/callback', 'public'],
@@ -67,6 +70,9 @@ const TABLE = [
   ['GET', '/monitoring/health', 'auth'],
   ['GET', '/teams', 'auth'],
   ['GET', '/teams/:id', 'auth'],
+  ['GET', '/central/status', 'auth'],
+  ['POST', '/central/connect', 'auth'],                             // each person connects their own central account
+  ['DELETE', '/central/connect', 'auth'],
   ['GET', '/settings/domain', 'auth'],                              // no secrets: the base domain and the routing status
 
   // ---- organization level ---------------------------------------------------------------------------------------
@@ -88,6 +94,9 @@ const TABLE = [
   ['GET', '/trail', org('trail.view')],
   ['GET', '/overview/admin', org('trail.view')],
   ['GET', '/trail/export', org('trail.view')],
+  ['POST', '/central/link/start', org('settings.manage')],
+  ['POST', '/central/link/poll', org('settings.manage')],
+  ['DELETE', '/central', org('settings.manage')],
   ['PUT', '/settings/domain', org('settings.manage')],
   ['PUT', '/settings/github', org('settings.manage')],
   ['POST', '/settings/cloudflare', org('settings.manage')],

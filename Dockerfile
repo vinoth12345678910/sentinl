@@ -36,7 +36,7 @@ FROM node:20-bookworm-slim
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
-    bash git curl ca-certificates python3 jq gosu \
+    bash git curl ca-certificates python3 jq gosu nginx-light \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
@@ -53,6 +53,7 @@ COPY server.js ./
 COPY src ./src
 COPY scripts ./scripts
 COPY docker/entrypoint.sh /usr/local/bin/sentinel-entrypoint
+COPY docker/nginx.conf /app/docker/nginx.conf
 RUN sed -i 's/\r$//' scripts/*.sh /usr/local/bin/sentinel-entrypoint \
   && chmod +x scripts/*.sh /usr/local/bin/sentinel-entrypoint \
   && groupmod -n sentinel node && usermod -l sentinel -d /home/sentinel -m -s /usr/sbin/nologin node \
@@ -67,11 +68,17 @@ ENV NODE_ENV=production \
     SCRIPTS_PATH=/app/scripts \
     BACKEND_URL=http://localhost:3000 \
     HEALTH_HOST=host.docker.internal \
-    APP_UPSTREAM_HOST=host.docker.internal
+    APP_UPSTREAM_HOST=host.docker.internal \
+    INTERNAL_NGINX=1 \
+    NGINX_LISTEN_PORT=8080 \
+    NGINX_SITES_AVAILABLE=/data/nginx/sites-available \
+    NGINX_SITES_ENABLED=/data/nginx/sites-enabled \
+    NGINX_TEST_CMD="nginx -t -c /app/docker/nginx.conf" \
+    NGINX_RELOAD_CMD="nginx -s reload -c /app/docker/nginx.conf"
 
 VOLUME /data
-EXPOSE 3000
+EXPOSE 3000 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD curl -fsS http://localhost:3000/health || exit 1
 
 ENTRYPOINT ["sentinel-entrypoint"]
-CMD ["sh", "-c", "/app/scripts/start-monitors.sh & exec node server.js"]
+CMD ["sh", "-c", "mkdir -p /data/nginx/sites-available /data/nginx/sites-enabled && nginx -c /app/docker/nginx.conf & /app/scripts/start-monitors.sh & exec node server.js"]

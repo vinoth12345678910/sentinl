@@ -87,6 +87,7 @@ app.use('/', require('./routes/keys'));
 app.use('/', require('./routes/tunnel'));
 app.use('/', require('./routes/team'));
 app.use('/', require('./routes/settings'));
+app.use('/', require('./routes/central'));
 app.use('/', require('./routes/nodeLogs'));
 app.use('/', require('./routes/auditScan'));
 app.use('/', require('./routes/overview'));

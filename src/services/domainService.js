@@ -159,19 +159,15 @@ function webhookUrl() {
   return u ? `${u}/webhook` : null;
 }
 
-/** Apply the app's current domains to whatever serves them. Runs in the background; failures are logged. */
-function applyRouting(repoName) {
-  const mode = routingMode();
-  if (mode === 'tunnel') {
-    return require('./cloudflareService').syncRoutes()
-      .catch((err) => logger.log(repoName, 'WARN', '-', `Could not update the Cloudflare routes: ${err.message}`));
-  }
-  if (mode !== 'nginx') return Promise.resolve();
+/** nginx inside the Docker image (INTERNAL_NGINX=1) sits between the tunnel and the apps, so canary and blue-green work there too. */
+function internalNginx() { return process.env.INTERNAL_NGINX === '1'; }
+
+function writeNginx(repoName, domain) {
   const app = appConfigService.getAppConfig(repoName);
   if (!app || !app.host_port) return Promise.resolve();
   const extra = (app.custom_domains ? Object.entries(app.custom_domains).filter(([, i]) => i && i.verified).map(([d]) => d) : []).join(',');
   return new Promise((resolve) => {
-    execFile('bash', ['./nginx-config.sh', repoName, String(app.host_port), ''], {
+    execFile('bash', ['./nginx-config.sh', repoName, String(app.host_port), domain || '', domain ? 'main' : ''], {
       cwd: config.SCRIPTS_PATH, timeout: 60000,
       env: { ...process.env, REPOS_DIR: config.REPOS_BASE_PATH, CUSTOM_DOMAINS: extra, BASE_DOMAIN: settingsService.baseDomain() },
     }, (err, stdout, stderr) => {
@@ -182,7 +178,22 @@ function applyRouting(repoName) {
   });
 }
 
+/** Apply the app's current domains to whatever serves them. Runs in the background; failures are logged. */
+async function applyRouting(repoName) {
+  const mode = routingMode();
+  if (mode === 'tunnel') {
+    if (internalNginx()) {
+      const app = appConfigService.getAppConfig(repoName);
+      if (app && app.domain) await writeNginx(repoName, app.domain.toLowerCase());
+    }
+    return require('./cloudflareService').syncRoutes()
+      .catch((err) => logger.log(repoName, 'WARN', '-', `Could not update the Cloudflare routes: ${err.message}`));
+  }
+  if (mode !== 'nginx') return undefined;
+  return writeNginx(repoName, '');
+}
+
 module.exports = {
-  DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting, publicUrl, webhookUrl,
+  internalNginx, DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting, publicUrl, webhookUrl,
   insideZone, reserved, cleanForAdd, scriptsDir: () => path.resolve(config.SCRIPTS_PATH),
 };

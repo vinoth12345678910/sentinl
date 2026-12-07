@@ -51,6 +51,7 @@ function shutdown(signal) {
   console.log(`Received ${signal}, shutting down gracefully...`);
   try { require('./src/services/tunnelService').stopAllForShutdown(); } catch { /* none running */ }
   try { require('./src/services/nodeTunnel').stop(); } catch { /* not running */ }
+  try { require('./src/services/centralService').stopHeartbeat(); } catch { /* not running */ }
   server.close(() => {
     console.log('Server closed');
     process.exit(0);
@@ -105,6 +106,7 @@ seedAdmin().then(() => {
   require('./src/services/canaryService').startWatcher();
   require('./src/services/tunnelService').startAll().catch(() => {});
   require('./src/services/cloudflareService').startOnBoot().catch(() => {}); // the server-wide tunnel and its routes
+  try { require('./src/services/centralService').startHeartbeat(); } catch { /* not linked */ }
   require('./src/services/nodeLogService').startCollector();
 
   server = app.listen(config.PORT, (err) => {

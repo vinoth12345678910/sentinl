@@ -187,7 +187,7 @@ function publicState(state) {
 
 function defaultProbe(port, healthPath) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: healthPath || '/health', timeout: PROBE_TIMEOUT_MS }, (res) => {
+    const req = http.get({ host: process.env.APP_UPSTREAM_HOST || '127.0.0.1', port, path: healthPath || '/health', timeout: PROBE_TIMEOUT_MS }, (res) => {
       res.resume();
       resolve(res.statusCode === 200);
     });
