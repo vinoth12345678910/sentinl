@@ -8,9 +8,11 @@ const pipelineService = require('../services/pipelineService');
 const logger = require('../services/loggerService');
 const { webhookRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
-const { writeEnvFile } = require('./env');
-const { allocatePort } = require('../services/portAllocator');
-const { isProductionBranch, previewContainerName, slugify } = require('../services/previewNaming');
+const { writeEnvFiles } = require('./env');
+const { allocatePort, reusablePreviewPort } = require('../services/portAllocator');
+const { previewContainerName, slugify } = require('../services/previewNaming');
+const teamService = require('../services/teamService');
+const approvalService = require('../services/approvalService');
 const fs = require('fs');
 const path = require('path');
 
@@ -65,33 +67,44 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     return res.status(200).json({ message: 'Ignored non-branch push' });
   }
 
+  // Who sent this push? A registered source (the upstream repo or a member's fork), a brand-new app, or a stranger
+  // whose repository merely has the same name as one of our apps (ignored: it must not reach that app).
+  const repoField = payload.repository || {};
+  const fullName = repoField.full_name || teamService.fullNameFromUrl(repoField.clone_url || repoField.html_url) || '';
+  const source = teamService.resolveSource({ repoName, fullName });
+  if (source.status === 'unregistered') {
+    logger.log(repoName, 'WARN', '-', `Ignored a push from ${fullName}: it is not a connected source of this app`);
+    return res.status(202).json({ message: 'Ignored: this repository is not connected to the app' });
+  }
+  const fork = source.status === 'known' && source.kind === 'fork';
+  const appName = source.status === 'known' ? source.repo_name : repoName;
+  // A fork's preview is named after its owner so two people's branches never collide; its code lives in its own folder.
+  const previewKey = fork ? teamService.forkPreviewKey(fullName, branch) : branch;
+  const sourceSubdir = fork ? `source-fork-${slugify(fullName.split('/')[0])}` : 'source';
+
   // Handle branch deletion — clean up preview
   if (payload.deleted) {
-    logger.log(repoName, 'INFO', '-', `Branch deleted: ${branch}`);
-    const app = appConfigService.getAppConfig(repoName);
-    if (!isProductionBranch(branch)) {
+    logger.log(appName, 'INFO', '-', `Branch deleted: ${branch}${fork ? ` (fork ${fullName})` : ''}`);
+    const app = appConfigService.getAppConfig(appName);
+    if (fork || !teamService.isProduction(appName, branch)) {
       // Remove the preview container and its state even when the preview was never registered (no nginx on this host).
-      require('child_process').execFile('docker', ['rm', '-f', previewContainerName(repoName, branch)], () => {});
+      require('child_process').execFile('docker', ['rm', '-f', previewContainerName(appName, previewKey)], () => {});
       try {
-        fs.rmSync(path.join(config.REPOS_BASE_PATH, repoName, 'previews', slugify(branch)), { recursive: true, force: true });
+        fs.rmSync(path.join(config.REPOS_BASE_PATH, appName, 'previews', slugify(previewKey)), { recursive: true, force: true });
       } catch { /* nothing to remove */ }
     }
-    if (app && app.previews && app.previews[branch]) {
-      const prev = app.previews[branch];
-      logger.log(repoName, 'INFO', '-', `Cleaning up preview for ${branch} (port ${prev.host_port})`);
+    if (app && app.previews && app.previews[previewKey]) {
+      const prev = app.previews[previewKey];
+      logger.log(appName, 'INFO', '-', `Cleaning up preview for ${previewKey} (port ${prev.host_port})`);
       // Remove nginx config
       const nginxFile = `sentinel-${prev.domain.replace(/[^a-zA-Z0-9-]/g, '-')}.conf`;
       require('child_process').exec(`rm -f /etc/nginx/sites-available/${nginxFile} /etc/nginx/sites-enabled/${nginxFile}`);
       require('child_process').exec('nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true');
-      // Stop and remove Docker container
-      // The preview container is named after the app and branch (never the production container's name).
-      const previewContainer = previewContainerName(repoName, branch);
-      require('child_process').execFile('docker', ['rm', '-f', previewContainer], () => {});
-      // Remove preview from app config
+      // Remove preview from app config (the container was removed above)
       const previews = app.previews || {};
-      delete previews[branch];
-      appConfigService.updateAppConfig(repoName, { previews });
-      logger.log(repoName, 'INFO', '-', `Preview cleaned up for ${branch}`);
+      delete previews[previewKey];
+      appConfigService.updateAppConfig(appName, { previews });
+      logger.log(appName, 'INFO', '-', `Preview cleaned up for ${previewKey}`);
     }
     return res.status(200).json({ message: 'Branch deletion handled' });
   }
@@ -109,56 +122,72 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     return res.status(400).json({ message: 'Repository URL must be from github.com' });
   }
 
-  const isPreview = !isProductionBranch(branch);
+  // A fork's push is always a preview, even if the branch is called main. Production is the upstream's production branch.
+  const isProd = !fork && teamService.isProduction(appName, branch);
+  const isPreview = !isProd;
 
   try {
-    appConfigService.createAppConfig(repoName, repoUrl);
-    if (!isPreview) {
-      const domain = `${repoName.toLowerCase()}.${config.BASE_DOMAIN}`;
-      appConfigService.updateAppConfig(repoName, { domain });
-      if (repoName.toLowerCase() === 'sentinel') {
-        appConfigService.updateAppConfig(repoName, { is_sentinel: true, container_port: null });
+    const isNew = source.status === 'new';
+    appConfigService.createAppConfig(appName, repoUrl);
+    if (isNew) {
+      // First push of a brand-new app: its repository becomes the upstream source, and a team gets production approval.
+      if (teamService.validFullName(fullName)) {
+        try { teamService.registerSource({ repoName: appName, fullName, kind: 'upstream' }); } catch { /* already connected elsewhere */ }
+      }
+      if (teamService.getMode() === 'team') teamService.setProtection(appName, { require_approval: true });
+    }
+    if (isProd) {
+      const domain = `${appName.toLowerCase()}.${config.BASE_DOMAIN}`;
+      appConfigService.updateAppConfig(appName, { domain });
+      if (appName.toLowerCase() === 'sentinel') {
+        appConfigService.updateAppConfig(appName, { is_sentinel: true, container_port: null });
       }
     }
   } catch (err) {
-    logger.log(repoName, 'ERROR', '-', `Failed to create app config: ${err.message}`);
+    logger.log(appName, 'ERROR', '-', `Failed to create app config: ${err.message}`);
     return res.status(500).json({ message: 'Failed to create app config' });
   }
 
   try {
-    const deployment = createDeployment({ repo_name: repoName, branch, commit_hash: commitHash, pusher, timestamp: payload.repository && payload.repository.pushed_at || Date.now().toString() });
+    // Production in a team: an owner must approve first. Nothing is built or started yet.
+    if (isProd && teamService.requiresApproval(appName)) {
+      const request = approvalService.requestProduction({ repoName: appName, branch, commitHash, requestedBy: pusher, repoUrl });
+      return res.status(202).json({ deployment_id: request.deployment_id, state: request.state, is_preview: false, message: 'Waiting for an owner to approve' });
+    }
+
+    const deployment = createDeployment({ repo_name: appName, branch: previewKey, commit_hash: commitHash, pusher, timestamp: payload.repository && payload.repository.pushed_at || Date.now().toString() });
     deploymentService.create(deployment);
 
-    const appCfg = appConfigService.getAppConfig(repoName);
+    const appCfg = appConfigService.getAppConfig(appName);
 
     let hostPort;
     const containerPort = appCfg && appCfg.container_port || 3000;
     const healthPath = appCfg && appCfg.health_path || '/health';
 
     if (isPreview) {
-      // Allocate a port for this preview (re-use existing if already deployed)
-      const existingPreview = appCfg && appCfg.previews && appCfg.previews[branch];
-      if (existingPreview && existingPreview.host_port) {
-        hostPort = existingPreview.host_port;
-      } else {
-        hostPort = await allocatePort(repoName);
-      }
+      // A preview keeps its own port across pushes.
+      const existingPreview = appCfg && appCfg.previews && appCfg.previews[previewKey];
+      hostPort = (existingPreview && existingPreview.host_port) || reusablePreviewPort(appName, slugify(previewKey)) || await allocatePort(appName);
     } else {
       hostPort = appCfg && appCfg.host_port || null;
       if (!hostPort || hostPort === config.PORT) {
-        hostPort = await allocatePort(repoName);
-        appConfigService.updateAppConfig(repoName, { host_port: hostPort });
-        logger.log(repoName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
+        hostPort = await allocatePort(appName);
+        appConfigService.updateAppConfig(appName, { host_port: hostPort });
+        logger.log(appName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
       }
     }
 
-    // Write env vars to .env.deployment before triggering pipeline
-    try { writeEnvFile(repoName); } catch (e) { logger.log(repoName, 'WARN', '-', `Failed to write env file: ${e.message}`); }
+    // Write the env files (production / preview / fork) before the pipeline picks one
+    try { writeEnvFiles(appName); } catch (e) { logger.log(appName, 'WARN', '-', `Failed to write env files: ${e.message}`); }
 
-    pipelineService.trigger(repoName, deployment.deployment_id, repoUrl, commitHash, hostPort, containerPort, healthPath, branch);
-    res.status(200).json({ deployment_id: deployment.deployment_id, is_preview: isPreview });
+    pipelineService.trigger(appName, deployment.deployment_id, repoUrl, commitHash, hostPort, containerPort, healthPath, previewKey, {
+      envKind: teamService.envKind({ production: isProd, fork }),
+      sourceSubdir,
+      gitBranch: branch,
+    });
+    res.status(200).json({ deployment_id: deployment.deployment_id, is_preview: isPreview, fork });
   } catch (err) {
-    logger.log(repoName, 'ERROR', '-', `Deployment creation failed: ${err.message}`);
+    logger.log(appName, 'ERROR', '-', `Deployment creation failed: ${err.message}`);
     res.status(500).json({ message: 'Failed to create deployment' });
   }
 });

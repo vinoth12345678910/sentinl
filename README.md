@@ -45,6 +45,22 @@ The first three are on by default (set the variable yourself to opt out). A cras
 | `AUDIT_CHAIN=1` (default) | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. The key is generated into `data/secrets.json`. |
 | `AI_REVIEW=1`, `AI_ROOT_CAUSE=1` | **AI Review / root cause** with Claude. Your code or crash data leaves the server, so these are opt-in. Not yet run against the live Claude API. |
 
+## Solo or team
+
+One install, two ways to work. Sentinel starts **solo**: every deploy goes straight through. Inviting a second person turns it into a **team** (Admin, Members shows and switches it).
+
+| | Owner (founder, product manager) | Developer | Viewer |
+|---|---|---|---|
+| Deploy a **preview** from a branch | yes | yes, on apps they can reach, limited to the branches the owner allows (for example `dana/*`) | no |
+| Deploy, roll back or promote **production** | yes | no: **asks for approval** | no |
+| Environment variables | production, preview and shared | **preview only** | never sees values |
+| Approve or reject production requests | yes | no | no |
+
+- **Production branch:** `main` or `master` unless an app names its own. Every other branch is a preview with its own container and port; production is never touched by a preview.
+- **Approval:** with "Require approval" on (the default in a team), a push to the production branch, or a developer's deploy of it, waits as **awaiting approval** until an owner approves it.
+- **Forks:** a member connects their own fork (App, Settings, Forks) and adds a webhook in it. Each pushed branch becomes a preview named after them (`dana-feature`), built from the fork in its own folder with **only preview variables**. A push from a repository that is not connected is ignored.
+- **Variables** carry a scope: `production`, `preview` or `all`. A fork build gets only `preview`. Existing variables keep the scope `all`.
+
 ## Honest limits
 
 - **One server only.** Rollback goes to retained images (the active and previous ones are always kept).

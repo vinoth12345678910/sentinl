@@ -86,6 +86,7 @@ app.use('/', auditLogRoutes);
 app.use('/', require('./routes/trail'));
 app.use('/', require('./routes/keys'));
 app.use('/', require('./routes/tunnel'));
+app.use('/', require('./routes/team'));
 app.use('/', require('./routes/nodeLogs'));
 app.use('/', require('./routes/auditScan'));
 app.use('/', require('./routes/overview'));

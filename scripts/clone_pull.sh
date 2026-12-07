@@ -27,7 +27,7 @@ fi
 
 log_info "Starting clone/pull for $REPO_NAME"
 
-PATH_DIR="$REPOS_DIR/$REPO_NAME/source"
+PATH_DIR="$REPOS_DIR/$REPO_NAME/${SOURCE_SUBDIR:-source}"
 LOG_DIR="$REPOS_DIR/$REPO_NAME/logs"
 mkdir -p "$LOG_DIR" || { update_state "FAILED_AT_CLONE" "Cannot create log directory"; exit 1; }
 LOG_FILE="$LOG_DIR/sentinel.log"

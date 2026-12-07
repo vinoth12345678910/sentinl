@@ -39,7 +39,7 @@ if [ -z "$NODE_BIN" ]; then
     exit 0
 fi
 
-SOURCE_DIR="$REPOS_DIR/$REPO_NAME/source"
+SOURCE_DIR="$REPOS_DIR/$REPO_NAME/${SOURCE_SUBDIR:-source}"
 REPORT_DIR="$REPOS_DIR/$REPO_NAME/preflight"   # NOT deployments/: listAll() parses every .json there
 REPORT_FILE="$REPORT_DIR/$DEPLOYMENT_ID.json"
 mkdir -p "$REPORT_DIR"

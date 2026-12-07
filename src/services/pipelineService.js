@@ -10,8 +10,13 @@ const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe';
 const BASH_BIN = process.env.BASH_BIN || (process.platform === 'win32' && fs.existsSync(GIT_BASH) ? GIT_BASH : 'bash');
 const toPosix = (p) => (process.platform === 'win32' && typeof p === 'string' ? p.replace(/\\/g, '/') : p);
 
-function getEnvFilePath(repoName) {
-  const candidate = path.join(config.REPOS_BASE_PATH, repoName, '.env.deployment');
+const ENV_FILE_NAMES = { production: '.env.deployment', preview: '.env.preview', fork: '.env.fork' };
+
+// kind: 'production' | 'preview' | 'fork' (see routes/env.js). An unknown kind gets NO env file, never production's.
+function getEnvFilePath(repoName, kind = 'production') {
+  const name = ENV_FILE_NAMES[kind];
+  if (!name) return '';
+  const candidate = path.join(config.REPOS_BASE_PATH, repoName, name);
   try {
     if (require('fs').existsSync(candidate)) return candidate;
   } catch {}
@@ -38,9 +43,12 @@ function pipeTagged(readable, writable, deploymentId) {
   readable.on('end', () => { if (buf) emit(buf); });
 }
 
-function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containerPort, healthPath, branch) {
+// opts.envKind: which variables the deploy gets ('production' by default).
+// opts.sourceSubdir: where the code is cloned under repos/<app>/ ('source' by default; a fork gets its own folder so
+//                    its code never mixes with the upstream checkout).
+function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containerPort, healthPath, branch, opts = {}) {
   const scriptPath = path.join(config.SCRIPTS_PATH, 'pipeline.sh');
-  const envFile = getEnvFilePath(repoName);
+  const envFile = getEnvFilePath(repoName, opts.envKind || 'production');
   const logDir = path.join(config.REPOS_BASE_PATH, repoName, 'logs');
   const logFile = path.join(logDir, 'pipeline.log');
 
@@ -51,6 +59,12 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
     BASE_DOMAIN: config.BASE_DOMAIN,
     NODE_BIN: toPosix(process.execPath), // the Pre-flight Guard runs with the same node as the server
     ROLLBACK_TARGET_IMAGE: '', // a normal deploy must never inherit a rollback target
+    // The app's own production branch (empty = main or master), and the real git branch to check out when the
+    // deploy's name differs from it (a fork's preview is named "<owner>-<branch>").
+    PRODUCTION_BRANCH: (require('./teamService').appSettings(repoName) || {}).production_branch || '',
+    GIT_BRANCH: /^[A-Za-z0-9._/-]{1,100}$/.test(opts.gitBranch || '') && !String(opts.gitBranch).includes('..') ? opts.gitBranch : '',
+    // Only "source" or "source-<slug>": it becomes a folder name inside the app's directory.
+    SOURCE_SUBDIR: /^source(-[a-z0-9-]{1,60})?$/.test(opts.sourceSubdir || '') ? opts.sourceSubdir : 'source',
   });
 
   let timeoutId;

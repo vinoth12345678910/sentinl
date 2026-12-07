@@ -98,7 +98,7 @@ const appConfigService = require('../../src/services/appConfigService');
   });
   await check('preview cleanup targets the preview container, not the deployment id', () => {
     const w = read('src/routes/webhook.js');
-    assert(/previewContainerName\(repoName, branch\)/.test(w));
+    assert(/previewContainerName\(appName, previewKey\)/.test(w));
     assert(!/docker stop \$\{prev\.deployment_id\}/.test(w));
   });
 

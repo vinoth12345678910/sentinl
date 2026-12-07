@@ -6,6 +6,7 @@ import { Users } from 'lucide-react'
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { RoleBadge, Empty, ErrorAlert } from '@/components/shell/parts'
 import api from '@/lib/api'
 
@@ -14,6 +15,9 @@ export default function AppAccess({ repoName }) {
   const [creator, setCreator] = useState(null)
   const [selected, setSelected] = useState([])
   const [saved, setSaved] = useState([])
+  // Branch rules per member, as text ("alice/*, hotfix"). Empty = any branch except production.
+  const [rules, setRules] = useState({})
+  const [savedRules, setSavedRules] = useState({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -24,6 +28,9 @@ export default function AppAccess({ repoName }) {
         setCreator(a.creator || null)
         const ids = (a.granted || []).map(u => u.id)
         setSelected(ids); setSaved(ids)
+        const text = {}
+        for (const u of a.granted || []) text[u.id] = (u.branches || []).join(', ')
+        setRules(text); setSavedRules(text)
       })
       .catch(e => { setMembers([]); setError(e.message) })
   }, [repoName])
@@ -31,10 +38,17 @@ export default function AppAccess({ repoName }) {
 
   const toggle = (id) => setSelected(s => (s.includes(id) ? s.filter(x => x !== id) : [...s, id]))
   const changed = selected.length !== saved.length || selected.some(id => !saved.includes(id))
+    || selected.some(id => (rules[id] || '').trim() !== (savedRules[id] || '').trim())
 
   const save = async () => {
     setBusy(true); setError('')
-    try { await api.setAppAccess(repoName, selected); setSaved(selected); toast.success('Access saved', { description: 'It applies at once.' }) }
+    try {
+      // Only people who stay selected carry rules; an empty box clears the rules (back to any non-production branch).
+      const branches = {}
+      for (const id of selected) branches[id] = (rules[id] || '').split(',').map(s => s.trim()).filter(Boolean)
+      await api.setAppAccess(repoName, selected, branches)
+      setSaved(selected); setSavedRules({ ...rules }); toast.success('Access saved', { description: 'It applies at once.' })
+    }
     catch (e) { setError(e.message) } finally { setBusy(false) }
   }
 
@@ -62,6 +76,13 @@ export default function AppAccess({ repoName }) {
                     <span className="flex-1"><span className="font-medium">{m.username}</span> <span className="text-xs text-muted-foreground">{m.email}</span></span>
                     <RoleBadge role={m.role} />
                   </label>
+                  {selected.includes(m.id) && m.role === 'developer' && (
+                    <div className="px-6 pb-3 pl-14">
+                      <Input value={rules[m.id] || ''} onChange={e => setRules(r => ({ ...r, [m.id]: e.target.value }))}
+                        placeholder={`Branches ${m.username} may deploy, e.g. ${m.username}/*, hotfix  (empty: any except production)`}
+                        className="h-8 font-mono text-xs" aria-label={`Branch rules for ${m.username}`} />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

@@ -123,10 +123,10 @@ const TABLE = [
   ['GET', '/deployments/:id/logs/stream', { perm: 'app.view', app: repoOfDeployment('id'), sse: true }],
 
   // ---- app: deploy -----------------------------------------------------------------------------------------------
-  ['POST', '/apps/:repoName/deploy', app('app.deploy')],
-  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback', app('app.deploy')],
-  ['POST', '/apps/:repoName/rollback', app('app.deploy')],
-  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback-token', app('app.deploy')],
+  ['POST', '/apps/:repoName/deploy', app('app.deploy')],               // production branch inside: see teamService.deployDecision
+  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/rollback', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/rollback-token', app('app.deploy.production')],
   ['POST', '/apps/:repoName/preflight', app('app.deploy')],
   ['POST', '/autopsies/:id/explain', { perm: 'app.deploy', app: repoOfAutopsy }],
 
@@ -164,10 +164,20 @@ const TABLE = [
   ['GET', '/apps/:repoName/strategy', app('app.view')],
   ['PUT', '/apps/:repoName/strategy', app('app.manage')],
   ['GET', '/apps/:repoName/canary', app('app.view')],
-  ['POST', '/apps/:repoName/canary/promote', app('app.deploy')],
-  ['POST', '/apps/:repoName/canary/abort', app('app.deploy')],
-  ['POST', '/apps/:repoName/bluegreen/switch', app('app.deploy')],
+  ['POST', '/apps/:repoName/canary/promote', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/canary/abort', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/bluegreen/switch', app('app.deploy.production')],
   ['POST', '/apps/:repoName/canary/begin', app('app.admin')],   // pipeline key only (checked in the route)
+
+  // ---- team model: protected production, forks, requests ------------------------------------------------------------
+  ['GET', '/apps/:repoName/protection', app('app.view')],
+  ['PUT', '/apps/:repoName/protection', app('app.deploy.production')],
+  ['GET', '/apps/:repoName/sources', app('app.view')],
+  ['POST', '/apps/:repoName/sources', app('app.manage')],
+  ['DELETE', '/apps/:repoName/sources/:id', app('app.manage')],
+  ['GET', '/apps/:repoName/requests', app('app.view')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/approve', app('app.deploy.production')],
+  ['POST', '/apps/:repoName/deployments/:deploymentId/reject', app('app.deploy.production')],
 
   // ---- who can reach an app ---------------------------------------------------------------------------------------
   ['GET', '/apps/:repoName/access', org('members.manage')],

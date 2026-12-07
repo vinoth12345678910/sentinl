@@ -13,7 +13,7 @@ IMAGE_NAME=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
 IMAGE_TAG="$IMAGE_NAME:$DEPLOYMENT_ID"
 
 REPO_DIR="$REPOS_DIR/$REPO_NAME"
-SOURCE_DIR="$REPO_DIR/source"
+SOURCE_DIR="$REPO_DIR/${SOURCE_SUBDIR:-source}"
 BUILDS_DIR="$REPO_DIR/builds"
 
 # Limits — override through the environment. Defaults are conservative.

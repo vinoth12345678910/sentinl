@@ -1,5 +1,7 @@
 const validStates = [
   'PENDING',
+  'AWAITING_APPROVAL', // a production deploy requested by someone who may not deploy production
+  'REJECTED',          // an owner declined that request
   'STARTED',
   'CLONED',
   'BUILT',

@@ -6,7 +6,9 @@
 //   - nothing on this machine is listening on it right now (checked by trying to bind it).
 // Starts at 4000 so it can never land on the usual dev/Sentinel port 3000.
 
+const fs = require('fs');
 const net = require('net');
+const path = require('path');
 const config = require('../config');
 const appConfigService = require('./appConfigService');
 
@@ -41,4 +43,18 @@ async function allocatePort(repoName, { start = START, isPortFree = isFree } = {
   throw new Error('No free host port available');
 }
 
-module.exports = { allocatePort, isFree, reservedPorts, START };
+/**
+ * The port a preview used last time (so redeploying it replaces the old container instead of creeping to a new
+ * port every push). Returns null when there is none, or when another app/preview has since been given that port.
+ */
+function reusablePreviewPort(repoName, slug) {
+  try {
+    const file = path.join(config.REPOS_BASE_PATH, repoName, 'previews', slug, 'host_port.txt');
+    const port = Number(fs.readFileSync(file, 'utf8').trim());
+    if (!Number.isInteger(port) || port < START || port > 65535) return null;
+    const others = reservedPorts(repoName);
+    return others.has(port) ? null : port;
+  } catch { return null; }
+}
+
+module.exports = { allocatePort, reusablePreviewPort, isFree, reservedPorts, START };

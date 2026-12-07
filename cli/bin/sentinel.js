@@ -33,7 +33,8 @@ function parseArgs(argv) {
       const eq = a.indexOf('=');
       if (eq !== -1) {
         flags[a.slice(2, eq)] = a.slice(eq + 1);
-      } else if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+      } else if (argv[i + 1] && !argv[i + 1].startsWith('--') && argv[i + 1] !== '-f' && argv[i + 1] !== '-h') {
+        // A value may start with a single "-" (invite tokens are base64url, so some do): only another flag ends it.
         flags[a.slice(2)] = argv[++i];
       } else {
         flags[a.slice(2)] = true;

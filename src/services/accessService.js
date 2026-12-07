@@ -17,7 +17,8 @@ const ROLES = ['owner', 'developer', 'viewer'];
 const ALL_PERMISSIONS = [
   'app.view',       // see an app, its deployments, versions, logs, autopsies, status
   'app.create',     // import / create apps and projects
-  'app.deploy',     // roll back, run pre-flight, ask for an AI explanation
+  'app.deploy',     // deploy previews, run pre-flight, ask for an AI explanation
+  'app.deploy.production', // deploy / roll back / promote production, approve production requests (owners only)
   'app.env.read',   // read environment variable names and values
   'app.env.write',  // change environment variables
   'app.manage',     // app settings, domains, previews, alert settings

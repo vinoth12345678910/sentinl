@@ -183,6 +183,36 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (9)').run();
   }
+
+  if (version < 10) {
+    // Team model (solo vs team, protected production, scoped env vars, member branch rules, fork sources).
+    const addColumn = (table, col, ddl) => {
+      const exists = db.prepare(`SELECT COUNT(*) as c FROM pragma_table_info('${table}') WHERE name = ?`).get(col).c > 0;
+      if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    };
+    // An install that already has several people is a team; a single user is solo.
+    addColumn('organizations', 'mode', "mode TEXT NOT NULL DEFAULT 'solo'");
+    if (db.prepare('SELECT COUNT(*) AS c FROM users').get().c > 1) db.prepare("UPDATE organizations SET mode = 'team'").run();
+    // Pushes to the production branch wait for an owner when this is 1.
+    addColumn('app_configs', 'require_approval', 'require_approval INTEGER NOT NULL DEFAULT 0');
+    addColumn('app_configs', 'production_branch', 'production_branch TEXT');
+    // Existing variables keep reaching every deploy ('all'); new ones are scoped explicitly.
+    addColumn('app_env_vars', 'scope', "scope TEXT NOT NULL DEFAULT 'all'");
+    // Branch prefixes a developer may deploy (JSON array). NULL = any non-production branch.
+    addColumn('app_access', 'branches', 'branches TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS app_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_name TEXT NOT NULL,
+        full_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        kind TEXT NOT NULL DEFAULT 'upstream',
+        user_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_app_sources_repo ON app_sources(repo_name);
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (10)').run();
+  }
 }
 
 function initSchema() {

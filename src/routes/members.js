@@ -19,6 +19,7 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
 const { getDb } = require('../db');
 const accessService = require('../services/accessService');
+const teamService = require('../services/teamService');
 const inviteService = require('../services/inviteService');
 const authService = require('../services/authService');
 const auditLogService = require('../services/auditLogService');
@@ -30,15 +31,23 @@ const isId = (v) => /^\d{1,9}$/.test(String(v));
 // ---- me and the organization ---------------------------------------------------------------------------------
 
 router.get('/orgs/me', authMiddleware, apiRateLimiter, (req, res) => {
-  res.json(accessService.describeUser(req.user));
+  res.json({ ...accessService.describeUser(req.user), mode: teamService.getMode() });
 });
 
 router.patch('/orgs/me', authMiddleware, apiRateLimiter, (req, res) => {
-  const name = req.body && typeof req.body.name === 'string' ? req.body.name.trim() : '';
-  if (!name || name.length > 80) return res.status(400).json({ message: 'name must be 1 to 80 characters' });
-  getDb().prepare('UPDATE organizations SET name = ? WHERE id = ?').run(name, accessService.orgId());
-  auditLogService.log(req.user, 'org.rename', 'org', accessService.orgId(), { name });
-  res.json(accessService.getOrg());
+  const body = req.body || {};
+  if (body.mode !== undefined) {
+    if (!teamService.MODES.includes(body.mode)) return res.status(400).json({ message: 'mode must be "solo" or "team"' });
+    teamService.setMode(body.mode);
+    auditLogService.log(req.user, 'org.mode', 'org', accessService.orgId(), { mode: body.mode });
+  }
+  if (body.name !== undefined || body.mode === undefined) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 80) return res.status(400).json({ message: 'name must be 1 to 80 characters' });
+    getDb().prepare('UPDATE organizations SET name = ? WHERE id = ?').run(name, accessService.orgId());
+    auditLogService.log(req.user, 'org.rename', 'org', accessService.orgId(), { name });
+  }
+  res.json({ ...accessService.getOrg(), mode: teamService.getMode() });
 });
 
 // ---- members -----------------------------------------------------------------------------------------------------
@@ -145,8 +154,11 @@ router.get('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
   const db = getDb();
   const creator = db.prepare('SELECT u.id, u.username FROM app_configs a LEFT JOIN users u ON u.id = a.user_id WHERE a.repo_name = ?').get(repoName);
   const granted = db.prepare(`
-    SELECT u.id, u.username, u.role FROM app_access g JOIN users u ON u.id = g.user_id WHERE g.repo_name = ? ORDER BY u.username
-  `).all(repoName).map((u) => ({ ...u, role: accessService.normalizeRole(u.role) }));
+    SELECT u.id, u.username, u.role, g.branches FROM app_access g JOIN users u ON u.id = g.user_id WHERE g.repo_name = ? ORDER BY u.username
+  `).all(repoName).map((u) => ({
+    id: u.id, username: u.username, role: accessService.normalizeRole(u.role),
+    branches: u.branches ? JSON.parse(u.branches) : null, // null = any non-production branch
+  }));
   res.json({ repo_name: repoName, creator: creator && creator.id ? creator : null, granted });
 });
 
@@ -162,13 +174,32 @@ router.put('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
   const missing = wanted.filter((i) => !known.has(i));
   if (missing.length) return res.status(400).json({ message: `Unknown member id: ${missing[0]}` });
 
+  // Optional branch rules per member: { "<user id>": ["alice/*", "hotfix"] }. Omitted or empty = any non-production branch.
+  const rulesIn = req.body.branches && typeof req.body.branches === 'object' && !Array.isArray(req.body.branches) ? req.body.branches : {};
+  const rules = {};
+  try {
+    for (const [uid, list] of Object.entries(rulesIn)) {
+      if (!wanted.includes(Number(uid))) return res.status(400).json({ message: `Branch rules given for someone who is not listed: ${String(uid).slice(0, 12)}` });
+      const clean = teamService.cleanBranchRules(list);
+      if (clean) rules[Number(uid)] = clean;
+    }
+  } catch (err) { return res.status(400).json({ message: err.message }); }
+
   db.transaction(() => {
+    // Keep the rules of people who stay, unless new rules were sent for them.
+    const existingRules = {};
+    for (const row of db.prepare('SELECT user_id, branches FROM app_access WHERE repo_name = ?').all(repoName)) existingRules[row.user_id] = row.branches;
     db.prepare('DELETE FROM app_access WHERE repo_name = ?').run(repoName);
-    const add = db.prepare('INSERT OR IGNORE INTO app_access (repo_name, user_id, granted_by) VALUES (?, ?, ?)');
-    for (const uid of wanted) add.run(repoName, uid, req.user.id === 0 ? null : req.user.id);
+    const add = db.prepare('INSERT OR IGNORE INTO app_access (repo_name, user_id, granted_by, branches) VALUES (?, ?, ?, ?)');
+    for (const uid of wanted) {
+      const json = rulesIn && Object.prototype.hasOwnProperty.call(rulesIn, String(uid))
+        ? (rules[uid] ? JSON.stringify(rules[uid]) : null)
+        : (existingRules[uid] || null);
+      add.run(repoName, uid, req.user.id === 0 ? null : req.user.id, json);
+    }
   })();
-  auditLogService.log(req.user, 'app.access_set', 'app', repoName, { user_ids: wanted });
-  res.json({ repo_name: repoName, user_ids: wanted });
+  auditLogService.log(req.user, 'app.access_set', 'app', repoName, { user_ids: wanted, branches: rules });
+  res.json({ repo_name: repoName, user_ids: wanted, branches: rules });
 });
 
 module.exports = router;

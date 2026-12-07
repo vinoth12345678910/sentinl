@@ -33,6 +33,7 @@ import ChaosDrillButton from '@/components/chaos/ChaosDrillButton'
 import AppAccess from '@/components/access/AppAccess'
 import CanaryPanel from '@/components/deploy/CanaryPanel'
 import PublicUrl from '@/components/tunnel/PublicUrl'
+import { PendingApprovals, ProductionPanel, ForksPanel } from '@/components/team/TeamPanels'
 import { cn } from '@/lib/cn'
 import api from '@/lib/api'
 import { useGuard, useAuth } from '@/lib/AuthContext'
@@ -182,7 +183,15 @@ function Incidents({ repoName, list, canCheck, onReload }) {
   )
 }
 
+const SCOPE_LABEL = { production: 'production only', preview: 'previews and forks only', all: 'production and previews' }
+
 function EnvSection({ repoName, canWrite, initialKey, onConfirm }) {
+  const { can, mode } = useAuth()
+  // In a team a developer can only set preview variables; owners choose where a variable is used.
+  const canProd = can('app.deploy.production', repoName)
+  const scopeChoices = mode === 'team' && !canProd ? ['preview'] : ['production', 'preview', 'all']
+  const [scope, setScope] = useState('')
+  const effectiveScope = scopeChoices.includes(scope) ? scope : (mode === 'team' ? (canProd ? 'production' : 'preview') : 'all')
   const [vars, setVars] = useState(null)
   const [key, setKey] = useState(initialKey || '')
   const [value, setValue] = useState('')
@@ -196,7 +205,7 @@ function EnvSection({ repoName, canWrite, initialKey, onConfirm }) {
     e.preventDefault()
     if (!key.trim()) return
     setBusy(true); setError('')
-    try { await api.setEnvVar(repoName, key.trim(), value); toast.success(`${key.trim()} saved`, { description: 'It applies on the next deploy.' }); setKey(''); setValue(''); load() }
+    try { await api.setEnvVar(repoName, key.trim(), value, effectiveScope); toast.success(`${key.trim()} saved`, { description: `Used by ${SCOPE_LABEL[effectiveScope]}, from the next deploy.` }); setKey(''); setValue(''); load() }
     catch (err) { setError(err.message) } finally { setBusy(false) }
   }
   const remove = (k) => onConfirm({
@@ -214,6 +223,10 @@ function EnvSection({ repoName, canWrite, initialKey, onConfirm }) {
         <form onSubmit={save} className="flex flex-wrap gap-2 border-b px-6 pb-4">
           <Input className="w-full font-mono sm:w-52" placeholder="KEY_NAME" value={key} onChange={e => setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} aria-label="Variable name" />
           <Input className="min-w-0 flex-1 font-mono" type="password" placeholder="Value" value={value} onChange={e => setValue(e.target.value)} aria-label="Variable value" autoComplete="off" />
+          <select aria-label="Where this variable is used" value={effectiveScope} onChange={e => setScope(e.target.value)}
+            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm">
+            {scopeChoices.map(s => <option key={s} value={s}>{SCOPE_LABEL[s]}</option>)}
+          </select>
           <Button type="submit" disabled={busy || !key.trim()}>{busy ? 'Saving…' : 'Add'}</Button>
         </form>
       )}
@@ -225,6 +238,7 @@ function EnvSection({ repoName, canWrite, initialKey, onConfirm }) {
               {vars.map(v => (
                 <li key={v.key} className="flex items-center gap-3 px-6 py-3">
                   <code className="min-w-0 flex-1 truncate font-mono text-sm font-medium">{v.key}</code>
+                  <Badge variant="secondary" className="hidden sm:inline-flex">{SCOPE_LABEL[v.scope] || SCOPE_LABEL.all}</Badge>
                   <code className="font-mono text-xs text-muted-foreground">{v.value || '••••••••'}</code>
                   {canWrite && <Button variant="ghost" size="icon" className="size-8" onClick={() => remove(v.key)} aria-label={`Delete ${v.key}`}><Trash2 /></Button>}
                 </li>
@@ -324,8 +338,13 @@ export default function AppDetailPage() {
   const recentCrashes = (crashes || []).filter(c => !c.drill && c.detected_at && Date.now() - new Date(c.detected_at) < 7 * 86400000)
 
   const deploy = async () => {
-    try { await api.triggerDeploy(name, { branch: app.branch || 'main' }); toast.success('Deployment started'); loadDeployments() }
-    catch (e) { toast.error(e.message) }
+    try {
+      const r = await api.triggerDeploy(name, { branch: app.branch || 'main' })
+      // A developer asking for production only creates a request: an owner approves it.
+      if (r && r.state === 'AWAITING_APPROVAL') toast.success('Request sent', { description: 'An owner has to approve this production deploy.' })
+      else toast.success('Deployment started')
+      loadDeployments()
+    } catch (e) { toast.error(e.message) }
   }
   const rollback = (d) => setConfirm({
     title: `Roll back to ${shortSha(d) || depId(d)}?`,
@@ -348,6 +367,8 @@ export default function AppDetailPage() {
     ['rollout', 'Deploy strategy', 'Standard, canary or blue-green'],
     ['public', 'Public URL', 'Share it on the internet'],
     ['alerts', 'Alerts', 'Who hears about crashes'],
+    ['production', 'Production', 'Who ships to production'],
+    can('app.manage', name) && ['forks', 'Forks', 'Your fork, your branch'],
     can('members.manage') && ['access', 'Access', 'Who can see or change it'],
     can('app.admin', name) && ['danger', 'Danger zone', 'Quarantine and recovery drills'],
   ].filter(Boolean)
@@ -378,6 +399,7 @@ export default function AppDetailPage() {
         </div>
 
         <TabsContent value="overview" className="grid gap-6">
+          <PendingApprovals repoName={name} onChanged={loadDeployments} version={latest && depId(latest)} />
           {deploying && (
             <Alert className="border-warning/30 bg-warning-soft">
               <LoaderCircle className="animate-spin text-warning" />
@@ -452,6 +474,7 @@ export default function AppDetailPage() {
         </TabsContent>
 
         <TabsContent value="deployments" className="grid gap-6">
+          <PendingApprovals repoName={name} onChanged={loadDeployments} version={latest && depId(latest)} />
           <CanaryPanel repoName={name} part="rollouts" />
           <Card className="gap-0 pb-0">
             <CardHeader className="border-b pb-4">
@@ -494,6 +517,8 @@ export default function AppDetailPage() {
               {currentSection === 'rollout' && <CanaryPanel repoName={name} part="strategy" />}
               {currentSection === 'public' && <PublicUrl repoName={name} />}
               {currentSection === 'alerts' && <AlertSettings repoName={name} />}
+              {currentSection === 'production' && <ProductionPanel repoName={name} />}
+              {currentSection === 'forks' && <ForksPanel repoName={name} />}
               {currentSection === 'access' && <AppAccess repoName={name} />}
               {currentSection === 'danger' && (
                 <>

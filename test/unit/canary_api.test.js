@@ -148,7 +148,9 @@ t('begin with the pipeline key starts the rollout; bad bodies are 400; an nginx 
   assert.strictEqual(st.body.current.canary.port, 20111);
 });
 
-t('promote and abort need the deploy permission: viewers cannot, strangers see nothing, developers can', async () => {
+t('promote and abort need the production permission: viewers and developers cannot, strangers see nothing, owners can', async () => {
+  assert.strictEqual(await status('POST', '/apps/web/canary/abort', { as: people.dave, body: {} }), 403, 'a developer may not touch production traffic');
+  assert.strictEqual(await status('POST', '/apps/web/canary/promote', { as: people.dave }), 403);
   assert.strictEqual(await status('POST', '/apps/web/canary/abort', { as: people.vic, body: {} }), 403);
   assert.strictEqual(await status('POST', '/apps/web/canary/promote', { as: people.vic }), 403);
   assert.strictEqual(await status('POST', '/apps/web/canary/abort', { as: people.sam, body: {} }), 404);
@@ -158,25 +160,25 @@ t('promote and abort need the deploy permission: viewers cannot, strangers see n
   assert.strictEqual(st.body.current.status, 'running', 'still running after all those refusals');
 });
 
-t('a developer can abort: the stable version keeps serving, the reason and the person are recorded', async () => {
+t('an owner can abort: the stable version keeps serving, the reason and the person are recorded', async () => {
   calls.length = 0;
-  const r = await j(await call('POST', '/apps/web/canary/abort', { as: people.dave, body: { reason: 'error spike in my logs' } }));
+  const r = await j(await call('POST', '/apps/web/canary/abort', { as: people.olivia, body: { reason: 'error spike in my logs' } }));
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual([r.body.status, r.body.abort_reason, r.body.weight], ['aborted', 'error spike in my logs', 0]);
   assert.deepStrictEqual(calls, [['weights', 0], ['rm', 'web-canary']]);
-  assert.strictEqual(await status('POST', '/apps/web/canary/abort', { as: people.dave, body: {} }), 409, 'nothing left to abort');
-  assert.strictEqual(await status('POST', '/apps/web/canary/promote', { as: people.dave }), 409, 'nothing left to promote');
+  assert.strictEqual(await status('POST', '/apps/web/canary/abort', { as: people.olivia, body: {} }), 409, 'nothing left to abort');
+  assert.strictEqual(await status('POST', '/apps/web/canary/promote', { as: people.olivia }), 409, 'nothing left to promote');
   const hist = (await j(await call('GET', '/apps/web/canary', { as: people.vic }))).body.history;
   assert.strictEqual(hist[0].status, 'aborted');
   const dep = JSON.parse(fs.readFileSync(path.join(REPOS, 'web', 'deployments', 'deploy-web-1.json'), 'utf8'));
   assert.strictEqual(dep.state, 'FAILED_AT_CANARY');
 });
 
-t('a developer can promote a running canary: zero-downtime order, and the deployment succeeds', async () => {
+t('an owner can promote a running canary: zero-downtime order, and the deployment succeeds', async () => {
   fs.writeFileSync(path.join(REPOS, 'web', 'deployments', 'deploy-web-2.json'), JSON.stringify({ deployment_id: 'deploy-web-2', repo_name: 'web', state: 'CANARY', created_at: new Date().toISOString() }));
   await call('POST', '/apps/web/canary/begin', { as: 'adminkey', body: begin({ deployment_id: 'deploy-web-2', image: 'web:deploy-web-2' }) });
   calls.length = 0;
-  const r = await j(await call('POST', '/apps/web/canary/promote', { as: people.dave }));
+  const r = await j(await call('POST', '/apps/web/canary/promote', { as: people.olivia }));
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.status, 'promoted');
   assert.deepStrictEqual(calls, [['weights', 100], ['weights', 0], ['rm', 'web-canary']]);
@@ -190,7 +192,7 @@ t('an app that does not exist or has no canary answers clearly', async () => {
   fs.mkdirSync(path.join(REPOS, 'plain'), { recursive: true });
   const r = await j(await call('GET', '/apps/plain/canary', { as: people.dave }));
   assert.deepStrictEqual([r.status, r.body.current, r.body.strategy.strategy], [200, null, 'standard']);
-  assert.strictEqual(await status('POST', '/apps/plain/canary/promote', { as: people.dave }), 409);
+  assert.strictEqual(await status('POST', '/apps/plain/canary/promote', { as: people.olivia }), 409);
 });
 
 (async () => {

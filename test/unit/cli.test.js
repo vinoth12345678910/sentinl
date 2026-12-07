@@ -51,6 +51,16 @@ t('parseArgs handles positional args, --flag val, --flag=val, -f, and booleans',
   assert.deepStrictEqual(flags, { branch: 'v2', port: '4000', public: true, follow: true });
 });
 
+t('parseArgs keeps a value that starts with a single dash (base64url invite tokens do) and still ends at the next flag', () => {
+  const a = parseArgs(['signup', '--invite', '-Ab_c-9xYz', '--username', 'x']);
+  assert.strictEqual(a.flags.invite, '-Ab_c-9xYz');
+  assert.strictEqual(a.flags.username, 'x');
+  assert.deepStrictEqual(a.pos, ['signup']);
+  const b = parseArgs(['deploy', 'app', '--public', '--branch', 'dev', '-f']);
+  assert.deepStrictEqual([b.flags.public, b.flags.branch, b.flags.follow], [true, 'dev', true]);
+  assert.strictEqual(parseArgs(['x', '--no-wait', '-h']).flags.help, true);
+});
+
 t('parseRepoTarget derives repo name from GitHub URLs and leaves plain names intact', () => {
   assert.deepStrictEqual(
     parseRepoTarget('https://github.com/Mirudull-D/jubilant-memory'),

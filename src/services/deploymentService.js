@@ -71,6 +71,20 @@ function updateState(deploymentId, newState, failureReason, commitHash) {
   return null;
 }
 
+/** Merge extra fields into a stored deployment (for example the approval details). Returns the updated record. */
+function patch(deploymentId, fields) {
+  const reposDir = config.REPOS_BASE_PATH;
+  if (!fs.existsSync(reposDir)) return null;
+  for (const repo of fs.readdirSync(reposDir)) {
+    const deployPath = path.join(reposDir, repo, 'deployments', `${deploymentId}.json`);
+    if (!fs.existsSync(deployPath)) continue;
+    const deployment = { ...JSON.parse(fs.readFileSync(deployPath, 'utf-8')), ...fields, updated_at: new Date().toISOString() };
+    fs.writeFileSync(deployPath, JSON.stringify(deployment, null, 2));
+    return deployment;
+  }
+  return null;
+}
+
 function listAll() {
   const reposDir = config.REPOS_BASE_PATH;
   if (!fs.existsSync(reposDir)) return [];
@@ -100,4 +114,4 @@ function listByApp(repoName) {
   return deployments;
 }
 
-module.exports = { create, read, updateState, listAll, listByApp };
+module.exports = { create, read, updateState, patch, listAll, listByApp };

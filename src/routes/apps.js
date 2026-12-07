@@ -7,9 +7,12 @@ const { createDeployment } = require('../models/deployment');
 const logger = require('../services/loggerService');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
-const { writeEnvFile } = require('./env');
+const { writeEnvFiles } = require('./env');
 const config = require('../config');
-const { allocatePort } = require('../services/portAllocator');
+const { allocatePort, reusablePreviewPort } = require('../services/portAllocator');
+const { slugify } = require('../services/previewNaming');
+const teamService = require('../services/teamService');
+const approvalService = require('../services/approvalService');
 
 const router = express.Router();
 
@@ -330,6 +333,22 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
     return res.status(400).json({ message: 'Invalid commit hash' });
   }
 
+  // Who may ship this branch? (services/teamService.js)
+  //   production branch + not an owner  -> a request that waits for an owner's approval
+  //   a branch outside the member's rules -> refused
+  const decision = teamService.deployDecision({ user: req.user, repoName, branch });
+  if (decision.action === 'deny') return res.status(403).json({ message: decision.reason });
+  if (decision.action === 'request') {
+    const request = approvalService.requestProduction({
+      repoName, branch, commitHash, requestedBy: req.user.username || 'api', repoUrl: appCfg.repo_url,
+    });
+    require('../services/auditLogService').log(req.user, 'deploy.request', 'app', repoName, { deployment_id: request.deployment_id, branch });
+    return res.status(202).json({
+      deployment_id: request.deployment_id, state: request.state, branch,
+      message: 'Production needs an owner: your request is waiting for approval',
+    });
+  }
+
   const deployment = createDeployment({
     repo_name: repoName,
     branch,
@@ -339,16 +358,27 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
   });
   deploymentService.create(deployment);
 
-  try { writeEnvFile(repoName); } catch (e) { logger.log(repoName, 'WARN', deployment.deployment_id, `Failed to write env file: ${e.message}`); }
+  try { writeEnvFiles(repoName); } catch (e) { logger.log(repoName, 'WARN', deployment.deployment_id, `Failed to write env file: ${e.message}`); }
 
-  let hostPort = appCfg.host_port;
-  if (!hostPort || hostPort === config.PORT) {
-    try {
-      hostPort = await allocatePort(repoName);
-    } catch (err) {
-      return res.status(503).json({ message: 'No free port is available on this server' });
+  let hostPort;
+  if (decision.production) {
+    hostPort = appCfg.host_port;
+    if (!hostPort || hostPort === config.PORT) {
+      try {
+        hostPort = await allocatePort(repoName);
+      } catch (err) {
+        return res.status(503).json({ message: 'No free port is available on this server' });
+      }
+      appConfigService.updateAppConfig(repoName, { host_port: hostPort });
     }
-    appConfigService.updateAppConfig(repoName, { host_port: hostPort });
+  } else {
+    // A preview never uses production's port: it keeps its own across redeploys.
+    hostPort = reusablePreviewPort(repoName, slugify(branch));
+    if (!hostPort) {
+      try { hostPort = await allocatePort(repoName); } catch (err) {
+        return res.status(503).json({ message: 'No free port is available on this server' });
+      }
+    }
   }
 
   pipelineService.trigger(
@@ -360,6 +390,7 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
     appCfg.container_port || 3000,
     appCfg.health_path || '/health',
     branch,
+    { envKind: teamService.envKind({ production: decision.production, fork: false }) },
   );
 
   logger.log(repoName, 'INFO', deployment.deployment_id, `Manual deploy triggered for branch ${branch} by ${req.user.username || 'api'}`);

@@ -14,12 +14,27 @@ BRANCH="${9:-main}"
 
 HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
+# Where this deploy's code lives under repos/<app>/ ("source", or "source-<slug>" for a fork). It becomes a folder
+# name, so only that shape is accepted.
+SOURCE_SUBDIR="${SOURCE_SUBDIR:-source}"
+case "$SOURCE_SUBDIR" in
+    source|source-[a-z0-9]*) ;;
+    *) echo "[ERROR] invalid SOURCE_SUBDIR" >&2; exit 1 ;;
+esac
+case "$SOURCE_SUBDIR" in *[!a-z0-9-]*) echo "[ERROR] invalid SOURCE_SUBDIR" >&2; exit 1 ;; esac
+export SOURCE_SUBDIR
+
 IS_PREVIEW=false
 PREVIEW_SLUG=""
-case "$BRANCH" in
-    main|master) ;;
-    *) IS_PREVIEW=true ;;
-esac
+if [ -n "${PRODUCTION_BRANCH:-}" ]; then
+    # The app names its own production branch.
+    [ "$BRANCH" = "$PRODUCTION_BRANCH" ] || IS_PREVIEW=true
+else
+    case "$BRANCH" in
+        main|master) ;;
+        *) IS_PREVIEW=true ;;
+    esac
+fi
 if [ "$IS_PREVIEW" = true ]; then
     # Same rules as slugify() in src/services/previewNaming.js (a test keeps them identical).
     PREVIEW_SLUG=$(printf '%s' "$BRANCH" | sed 's/[^a-zA-Z0-9-]/-/g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//' | tr '[:upper:]' '[:lower:]' | cut -c1-40 | sed 's/-$//')
@@ -105,7 +120,7 @@ fi
 } > "$LOCK_FILE"
 
 log_info "Stage 1: Cloning/pulling repository"
-run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$DEPLOYMENT_ID" "$BRANCH" || {
+run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$DEPLOYMENT_ID" "${GIT_BRANCH:-$BRANCH}" || {
     log_error "Clone/pull failed"
     update_state "FAILED_AT_CLONE"
     exit 1

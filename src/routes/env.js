@@ -11,6 +11,7 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
 
 const router = express.Router();
+const SCOPES = ['production', 'preview', 'all'];
 
 // Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
@@ -29,15 +30,26 @@ router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) =>
       return res.status(400).json({ message: 'Invalid env var name' });
     }
 
+    // Where this variable is used. Solo: everywhere. Team: owners' variables are production-only by default, and a
+    // developer's variables can only reach previews (production secrets are the owners' business).
+    const team = require('../services/teamService');
+    const isOwnerLike = require('../services/accessService').can(req.user, 'app.deploy.production', repoName);
+    const defaultScope = team.getMode() === 'team' ? (isOwnerLike ? 'production' : 'preview') : 'all';
+    const scope = req.body.scope === undefined ? defaultScope : req.body.scope;
+    if (!SCOPES.includes(scope)) return res.status(400).json({ message: `scope must be one of: ${SCOPES.join(', ')}` });
+    if (team.getMode() === 'team' && scope !== 'preview' && !isOwnerLike) {
+      return res.status(403).json({ message: 'Only an owner can set production variables. Use scope "preview" for your own previews.' });
+    }
+
     const db = getDb();
     const encrypted = encrypt(String(value));
     db.prepare(`
-      INSERT INTO app_env_vars (repo_name, key, value_encrypted) VALUES (?, ?, ?)
-      ON CONFLICT(repo_name, key) DO UPDATE SET value_encrypted = ?, updated_at = datetime('now')
-    `).run(repoName, key, encrypted, encrypted);
+      INSERT INTO app_env_vars (repo_name, key, value_encrypted, scope) VALUES (?, ?, ?, ?)
+      ON CONFLICT(repo_name, key) DO UPDATE SET value_encrypted = ?, scope = ?, updated_at = datetime('now')
+    `).run(repoName, key, encrypted, scope, encrypted, scope);
 
-    logger.log(repoName, 'INFO', '-', `Env var ${key} set`);
-    res.json({ message: 'Env var set', key });
+    logger.log(repoName, 'INFO', '-', `Env var ${key} set (${scope})`);
+    res.json({ message: 'Env var set', key, scope });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -50,10 +62,11 @@ router.get('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) => 
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
     const db = getDb();
-    const rows = db.prepare('SELECT key, value_encrypted, created_at, updated_at FROM app_env_vars WHERE repo_name = ?').all(repoName);
+    const rows = db.prepare('SELECT key, value_encrypted, scope, created_at, updated_at FROM app_env_vars WHERE repo_name = ?').all(repoName);
 
     const vars = rows.map(r => ({
       key: r.key,
+      scope: r.scope || 'all',
       value: '••••••••',
       created_at: r.created_at,
       updated_at: r.updated_at,
@@ -80,26 +93,42 @@ router.delete('/apps/:repoName/env/:key', authMiddleware, apiRateLimiter, (req, 
   }
 });
 
-function writeEnvFile(repoName) {
-  const db = getDb();
-  const rows = db.prepare('SELECT key, value_encrypted FROM app_env_vars WHERE repo_name = ?').all(repoName);
-  if (rows.length === 0) return null;
+// Which variables each kind of deploy gets. Production secrets never reach previews, and a fork's build gets only
+// variables explicitly scoped "preview": code from a fork must never see anything shared with production.
+const ENV_KINDS = {
+  production: { file: '.env.deployment', scopes: ['production', 'all'] },
+  preview: { file: '.env.preview', scopes: ['preview', 'all'] },
+  fork: { file: '.env.fork', scopes: ['preview'] },
+};
 
+/** Write one env file per kind (mode 600). A kind with no variables has its file removed so nothing stale stays. */
+function writeEnvFiles(repoName) {
+  const rows = getDb().prepare('SELECT key, value_encrypted, scope FROM app_env_vars WHERE repo_name = ?').all(repoName);
   const envDir = path.join(config.REPOS_BASE_PATH, repoName);
   fs.mkdirSync(envDir, { recursive: true });
-  const envFile = path.join(envDir, '.env.deployment');
+  const written = {};
+  for (const [kind, { file, scopes }] of Object.entries(ENV_KINDS)) {
+    const target = path.join(envDir, file);
+    const mine = rows.filter((r) => scopes.includes(r.scope || 'all'));
+    if (mine.length === 0) { fs.rmSync(target, { force: true }); written[kind] = null; continue; }
+    const lines = mine.map((r) => {
+      try {
+        const value = decrypt(r.value_encrypted);
+        return `${r.key}=${String(value).replace(/[\r\n]+/g, ' ')}`;
+      } catch {
+        return `# ${r.key}=<decryption error>`;
+      }
+    });
+    fs.writeFileSync(target, lines.join('\n') + '\n', { mode: 0o600 });
+    fs.chmodSync(target, 0o600);
+    written[kind] = target;
+  }
+  return written;
+}
 
-  const lines = rows.map(r => {
-    try {
-      const value = decrypt(r.value_encrypted);
-      return `${r.key}=${value}`;
-    } catch {
-      return `# ${r.key}=<decryption error>`;
-    }
-  });
-
-  fs.writeFileSync(envFile, lines.join('\n') + '\n');
-  return envFile;
+/** The production env file (what the older callers expect). Also refreshes the preview and fork files. */
+function writeEnvFile(repoName) {
+  return writeEnvFiles(repoName).production;
 }
 
 router.get('/apps/:repoName/env/export', authMiddleware, apiRateLimiter, (req, res) => {
@@ -151,4 +180,4 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
   }
 });
 
-module.exports = { router, writeEnvFile };
+module.exports = { router, writeEnvFile, writeEnvFiles, ENV_KINDS };

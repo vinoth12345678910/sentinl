@@ -49,6 +49,7 @@ function createInvite({ role, apps = [], note = '', ttlHours = DEFAULT_TTL_HOURS
   const info = getDb().prepare(
     'INSERT INTO invites (token_hash, role, apps, note, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(hashToken(token), normalized, JSON.stringify(wanted), cleanNote, createdBy, expiresAt);
+  require('./teamService').ensureTeam(); // inviting someone makes this a team (production needs an owner's approval)
   return { id: Number(info.lastInsertRowid), token, role: normalized, apps: wanted, note: cleanNote, expires_at: expiresAt };
 }
 
