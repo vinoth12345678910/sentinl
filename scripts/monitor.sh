@@ -34,16 +34,18 @@ mkdir -p "$MONITOR_DIR"
 # from Docker's event stream instead: "die" with a non-zero exit code, or "oom", of THIS container (same id: a container replaced
 # by a deploy has another id and is ignored). Prints "oom 137" or "exit_code <code>" when something crashed since the last look.
 recovered_crash() {
-    local cid nano last_nano since out
+    local cid nano last_nano since out until_s
     cid=$(docker inspect --format '{{.Id}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
     [ -n "$cid" ] || return 1
     nano=$(( $(date +%s) * 1000000000 ))
     if [ -f "$LAST_EVENT_FILE" ]; then last_nano=$(cat "$LAST_EVENT_FILE"); else last_nano=$nano; fi
     [[ "$last_nano" =~ ^[0-9]+$ ]] || last_nano=$nano
     since=$(( last_nano / 1000000000 ))
-    out=$(docker events --since "$since" --until "$(( $(date +%s) + 1 ))" --filter "container=$ACTIVE_CONTAINER" --filter event=die --filter event=oom \
+    until_s=$(( $(date +%s) + 1 ))
+    out=$(docker events --since "$since" --until "$until_s" --filter "container=$ACTIVE_CONTAINER" --filter event=die --filter event=oom \
           --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}} {{index .Actor.Attributes "exitCode"}}' 2>/dev/null || true)
-    echo "$(( $(date +%s) * 1000000000 + 999999999 ))" > "$LAST_EVENT_FILE"
+    # the bookmark is exactly where this look ended: no gap (a crash right after it is seen next time) and no repeat
+    echo "$(( until_s * 1000000000 ))" > "$LAST_EVENT_FILE"
     # one line per crash, so every crash gets its own autopsy. An OOM kill produces an "oom" event AND a "die" with 137: count it once.
     local oom=0 any=1 deaths=""
     while read -r t action id code; do
