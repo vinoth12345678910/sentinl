@@ -59,6 +59,8 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
     BASE_DOMAIN: config.BASE_DOMAIN,
     NODE_BIN: toPosix(process.execPath), // the Pre-flight Guard runs with the same node as the server
     ROLLBACK_TARGET_IMAGE: '', // a normal deploy must never inherit a rollback target
+    // How apps get their address: tunnel (Cloudflare), nginx, or none (no base domain). See scripts/pipeline.sh.
+    ROUTING_MODE: require('./domainService').routingMode(),
     // The app's own production branch (empty = main or master), and the real git branch to check out when the
     // deploy's name differs from it (a fork's preview is named "<owner>-<branch>").
     PRODUCTION_BRANCH: (require('./teamService').appSettings(repoName) || {}).production_branch || '',

@@ -213,6 +213,18 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (10)').run();
   }
+
+  if (version < 11) {
+    // Server-wide settings: the base domain, Cloudflare connection (secrets are stored encrypted), and so on.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (11)').run();
+  }
 }
 
 function initSchema() {

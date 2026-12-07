@@ -49,6 +49,7 @@ run bash test/unit/release.test.sh
 run bash test/unit/deploy_e2e.test.sh
 run node test/unit/defaults.test.js
 run node test/unit/team_model.test.js
+run node test/unit/domains_cloudflare.test.js
 run bash test/unit/fork_source.test.sh
 run node test/unit/preview_isolation.test.js
 run bash test/unit/preview_isolation.test.sh

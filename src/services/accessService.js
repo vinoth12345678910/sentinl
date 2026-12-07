@@ -27,6 +27,7 @@ const ALL_PERMISSIONS = [
   'trail.view',     // audit log / activity trail
   'node.view',      // server-wide views (all containers)
   'keys.manage',    // key manager: see key versions, rotate the master key
+  'settings.manage', // server-wide settings: base domain, Cloudflare connection (owners only)
 ];
 
 const ROLE_PERMISSIONS = {

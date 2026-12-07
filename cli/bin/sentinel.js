@@ -370,6 +370,55 @@ async function cmdTunnel(pos, flags) {
   die(`Unknown tunnel action "${action}". Use status, on, or off.`);
 }
 
+// sentinel domain                               show the base domain and how apps are routed
+// sentinel domain set <domain>                  use a domain (nginx routing on this server)
+// sentinel domain cloudflare <domain> [--token]  connect Cloudflare: one tunnel, wildcard DNS, automatic subdomains
+// sentinel domain disconnect [--cleanup]        disconnect Cloudflare (--cleanup also removes the DNS record and tunnel)
+// sentinel domain add <app> <domain>            give an app its own domain (prints the DNS record that proves it is yours)
+// sentinel domain verify <app> <domain>         check that record
+async function cmdDomain(pos, flags) {
+  const [action = 'status', a, b] = pos;
+  const show = (s) => {
+    console.log(`Base domain: ${s.base_domain || '(not set)'}   Routing: ${s.routing}`);
+    const c = s.cloudflare || {};
+    if (c.connected) {
+      console.log(`Cloudflare:  connected (zone ${c.zone}, tunnel ${c.node_tunnel ? c.node_tunnel.status : '?'})`);
+      if (c.dashboard_url) console.log(`Dashboard:   ${c.dashboard_url}`);
+      if (c.last_sync_error) console.log(`Last route update failed: ${c.last_sync_error}`);
+    }
+    if (s.example) console.log(`Each app gets an address like ${s.example}`);
+  };
+  if (action === 'status') return show(await api('GET', '/settings/domain', { flags }));
+  if (action === 'set') {
+    if (!a) die('Usage: sentinel domain set <domain>');
+    return show(await api('PUT', '/settings/domain', { body: { base_domain: a }, flags }));
+  }
+  if (action === 'cloudflare') {
+    if (!a) die('Usage: sentinel domain cloudflare <domain> [--token <cloudflare api token>]   (or CLOUDFLARE_API_TOKEN)');
+    const token = flags.token || process.env.CLOUDFLARE_API_TOKEN || await ask('Cloudflare API token (Tunnel: Edit, DNS: Edit): ', true);
+    console.log('Connecting to Cloudflare...');
+    return show(await api('POST', '/settings/cloudflare', { body: { api_token: token, base_domain: a }, flags }));
+  }
+  if (action === 'disconnect') {
+    return show(await api('DELETE', `/settings/cloudflare${flags.cleanup ? '?cleanup=1' : ''}`, { flags }));
+  }
+  if (action === 'add') {
+    if (!a || !b) die('Usage: sentinel domain add <app> <domain>');
+    const d = await api('POST', `/apps/${encodeURIComponent(a)}/domains`, { body: { domain: b }, flags });
+    if (d.verified) return console.log(`${d.domain} added and routed.`);
+    console.log(`${d.domain} added. Prove it is yours by publishing this DNS record, then run: sentinel domain verify ${a} ${d.domain}`);
+    console.log(`  ${d.challenge.type}  ${d.challenge.name}  ${d.challenge.value}`);
+    if (d.points_to) console.log(`  and point the domain at it:  ${d.points_to.type}  ${d.domain}  ${d.points_to.value}`);
+    return;
+  }
+  if (action === 'verify') {
+    if (!a || !b) die('Usage: sentinel domain verify <app> <domain>');
+    const d = await api('POST', `/apps/${encodeURIComponent(a)}/domains/${encodeURIComponent(b)}/verify`, { flags });
+    return console.log(`${d.domain} is verified and routed.`);
+  }
+  die(`Unknown domain action "${action}". Use status, set, cloudflare, disconnect, add or verify.`);
+}
+
 async function cmdLogs(pos, flags) {
   const repoName = pos[0];
   if (!repoName) die('Usage: sentinel logs <app> [--tail 100] [-f]');
@@ -463,6 +512,8 @@ Usage:
   sentinel deploy <github-url|app> [--branch main] [--port 3000] [--public]
   sentinel logs <app> [--tail 100] [-f]                Show or stream redacted runtime logs
   sentinel tunnel <app> [status|on|off] [--token <eyJ...> --public-url https://...]
+  sentinel domain [set <domain> | cloudflare <domain> | disconnect | add <app> <domain> | verify <app> <domain>]
+                                                       Base domain, Cloudflare tunnel and per-app domains
   sentinel env <app> [list | set KEY=VAL | del KEY]    Manage encrypted env vars
   sentinel autopsies <app>                             List crash autopsies + Failure Playbooks
   sentinel rollback <app> [deploymentId]               Roll back to previous or specific version
@@ -484,6 +535,7 @@ async function main() {
     case 'apps': return await cmdApps(flags);
     case 'deploy': return await cmdDeploy(rest, flags);
     case 'tunnel': return await cmdTunnel(rest, flags);
+    case 'domain': return await cmdDomain(rest, flags);
     case 'logs': return await cmdLogs(rest, flags);
     case 'env': return await cmdEnv(rest, flags);
     case 'autopsies': return await cmdAutopsies(rest, flags);

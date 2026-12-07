@@ -61,6 +61,23 @@ One install, two ways to work. Sentinel starts **solo**: every deploy goes strai
 - **Forks:** a member connects their own fork (App, Settings, Forks) and adds a webhook in it. Each pushed branch becomes a preview named after them (`dana-feature`), built from the fork in its own folder with **only preview variables**. A push from a repository that is not connected is ignored.
 - **Variables** carry a scope: `production`, `preview` or `all`. A fork build gets only `preview`. Existing variables keep the scope `all`.
 
+## Your own domain
+
+Buy a domain, connect it once, and every app gets its own address: `my-app.mycompany.com`. Previews of other branches get `branch--my-app.mycompany.com`, and the dashboard is `sentinel.mycompany.com`.
+
+**With Cloudflare (recommended).** Put the domain on Cloudflare (or buy it there), create an API token with *Account: Cloudflare Tunnel: Edit* and *Zone: DNS: Edit*, then either use **Admin, Domain** or:
+
+```bash
+sentinel domain cloudflare mycompany.com      # asks for the token
+sentinel domain                               # shows the status
+```
+
+Sentinel creates one tunnel for the server and one wildcard DNS record, starts `cloudflared`, and keeps the routes up to date after every deploy. No ports to open and no certificates to issue (Cloudflare serves HTTPS). It never overwrites a DNS record it did not create. Needs `cloudflared` installed (already in the Docker image).
+
+**With nginx.** Point `*.mycompany.com` at the server's IP, install nginx and certbot, and run `sentinel domain set mycompany.com`.
+
+**Your own domain for one app** (`shop.example.com`): `sentinel domain add my-app shop.example.com` prints a TXT record that proves the domain is yours; publish it, run `sentinel domain verify my-app shop.example.com`, and point the domain at the tunnel. Nothing is routed before it is verified, and a domain belongs to one app only.
+
 ## Honest limits
 
 - **One server only.** Rollback goes to retained images (the active and previous ones are always kept).

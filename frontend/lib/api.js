@@ -98,6 +98,16 @@ class ApiClient {
   setAppAccess(name, userIds, branches) { return this.put(`/apps/${encodeURIComponent(name)}/access`, { user_ids: userIds, ...(branches ? { branches } : {}) }) }
   setOrgMode(mode) { return this.patch('/orgs/me', { mode }) }
 
+  // ---- Domain: base domain, Cloudflare, custom domains ----
+  getDomainSettings() { return this.get('/settings/domain') }
+  setBaseDomain(baseDomain) { return this.put('/settings/domain', { base_domain: baseDomain }) }
+  connectCloudflare(apiToken, baseDomain) { return this.post('/settings/cloudflare', { api_token: apiToken, base_domain: baseDomain }) }
+  syncCloudflare() { return this.post('/settings/cloudflare/sync') }
+  disconnectCloudflare(cleanup) { return this.delete(`/settings/cloudflare${cleanup ? '?cleanup=1' : ''}`) }
+  addDomain(name, domain) { return this.post(`/apps/${encodeURIComponent(name)}/domains`, { domain }) }
+  verifyDomain(name, domain) { return this.post(`/apps/${encodeURIComponent(name)}/domains/${encodeURIComponent(domain)}/verify`) }
+  removeDomain(name, domain) { return this.delete(`/apps/${encodeURIComponent(name)}/domains/${encodeURIComponent(domain)}`) }
+
   // ---- Team model: protected production, approvals, forks ----
   getProtection(name) { return this.get(`/apps/${encodeURIComponent(name)}/protection`) }
   setProtection(name, data) { return this.put(`/apps/${encodeURIComponent(name)}/protection`, data) }

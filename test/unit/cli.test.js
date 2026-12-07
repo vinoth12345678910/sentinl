@@ -147,6 +147,24 @@ t('CLI signup --invite sends the invite the API expects', async () => {
   assert.notStrictEqual(none.status, 0, 'signup without an invite must still be refused');
 });
 
+t('CLI domain: set the base domain, see the status, add a custom domain and get the DNS proof to publish', async () => {
+  const none = await runCli(['domain']);
+  assert.strictEqual(none.status, 0, none.stderr);
+  assert(none.stdout.includes('(not set)') && none.stdout.includes('Routing: none'), none.stdout);
+  const set = await runCli(['domain', 'set', 'apps.example.test']);
+  assert.strictEqual(set.status, 0, set.stderr);
+  assert(set.stdout.includes('Base domain: apps.example.test') && set.stdout.includes('https://my-app.apps.example.test'), set.stdout);
+  const add = await runCli(['domain', 'add', 'demo', 'docs.example.org']);
+  assert.strictEqual(add.status, 0, add.stderr);
+  assert(/TXT\s+_sentinel\.docs\.example\.org\s+sentinel-verify=[a-f0-9]{32}/.test(add.stdout), add.stdout);
+  const verify = await runCli(['domain', 'verify', 'demo', 'docs.example.org']);
+  assert.notStrictEqual(verify.status, 0, 'not published yet: must not verify');
+  assert(verify.stderr.includes('_sentinel.docs.example.org'), verify.stderr);
+  assert.notStrictEqual((await runCli(['domain', 'add', 'demo', 'not a domain'])).status, 0);
+  assert.notStrictEqual((await runCli(['domain', 'cloudflare'])).status, 0, 'needs a domain');
+  assert.notStrictEqual((await runCli(['domain', 'frobnicate'])).status, 0);
+});
+
 (async () => {
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));

@@ -219,7 +219,8 @@ import sys,json
 try:
     d=json.load(sys.stdin)
     cds=d.get('custom_domains',{})
-    print(','.join(cds.keys()))
+    # only domains whose owner has been proven (TXT record) are routed
+    print(','.join(k for k,v in cds.items() if isinstance(v,dict) and v.get('verified')))
 except: print('')
 " 2>/dev/null || echo "")
     if [ -n "$CUSTOM_DOMAINS" ]; then
@@ -228,20 +229,34 @@ except: print('')
     fi
 fi
 
-if [ "$IS_PREVIEW" = true ]; then
-    BASE_DOMAIN="${BASE_DOMAIN:-vinoth-sntl.uk}"
-    PREVIEW_DOMAIN="${PREVIEW_SLUG}--$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]').${BASE_DOMAIN}"
+# How this app gets its address (set by Sentinel: services/domainService.js routingMode):
+#   tunnel  Cloudflare tunnel: Sentinel pushes the routes itself; no nginx, no certificate (Cloudflare serves HTTPS)
+#   nginx   nginx on this server (+ certbot)
+#   none    no base domain set: the app stays on its port (Admin, Domain sets one up)
+BASE_DOMAIN="${BASE_DOMAIN:-}"
+ROUTING_MODE="${ROUTING_MODE:-nginx}"
+[ -n "$BASE_DOMAIN" ] || ROUTING_MODE="none"
+REPO_LOWER=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+
+NGINX_DOMAIN=""
+if [ "$ROUTING_MODE" = "none" ]; then
+    log_info "No base domain is set (Admin, Domain): $REPO_NAME is reachable on port $HOST_PORT"
+elif [ "$IS_PREVIEW" = true ]; then
+    PREVIEW_DOMAIN="${PREVIEW_SLUG}--${REPO_LOWER}.${BASE_DOMAIN}"
     log_info "Preview domain: $PREVIEW_DOMAIN"
-    NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo "")
+    if [ "$ROUTING_MODE" = "tunnel" ]; then NGINX_DOMAIN="$PREVIEW_DOMAIN"
+    else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "$PREVIEW_DOMAIN" || echo ""); fi
 else
-    NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "" || echo "")
+    if [ "$ROUTING_MODE" = "tunnel" ]; then NGINX_DOMAIN="${REPO_LOWER}.${BASE_DOMAIN}"
+    else NGINX_DOMAIN=$(run_step "Nginx-Config" ./nginx-config.sh "$REPO_NAME" "$HOST_PORT" "" || echo ""); fi
 fi
 
 SSL_ENABLED=0
+[ "$ROUTING_MODE" = "tunnel" ] && [ -n "$NGINX_DOMAIN" ] && SSL_ENABLED=1   # HTTPS is terminated by Cloudflare
 if [ -n "$NGINX_DOMAIN" ]; then
-    log_info "Nginx configured for domain: $NGINX_DOMAIN"
+    log_info "Address: $NGINX_DOMAIN (routing: $ROUTING_MODE)"
 
-    if [ "$IS_PREVIEW" = false ]; then
+    if [ "$IS_PREVIEW" = false ] && [ "$ROUTING_MODE" != "tunnel" ]; then
         # Stage 6: Provision SSL certificate (non-blocking — HTTP fallback)
         log_info "Stage 6: Provisioning SSL certificate for $NGINX_DOMAIN"
         update_state "SSL_PROVISIONING"
@@ -315,6 +330,8 @@ sys.stdout.write(json.dumps({
             log_warn "Failed to build domain JSON payload"
         fi
     fi
+elif [ "$ROUTING_MODE" = "none" ]; then
+    log_info "Deployment healthy; no domain configured"
 else
     log_warn "Nginx config generation failed — deployment still healthy but may not be accessible via domain"
 fi

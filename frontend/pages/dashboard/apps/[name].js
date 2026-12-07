@@ -34,6 +34,7 @@ import AppAccess from '@/components/access/AppAccess'
 import CanaryPanel from '@/components/deploy/CanaryPanel'
 import PublicUrl from '@/components/tunnel/PublicUrl'
 import { PendingApprovals, ProductionPanel, ForksPanel } from '@/components/team/TeamPanels'
+import AppDomains from '@/components/domains/AppDomains'
 import { cn } from '@/lib/cn'
 import api from '@/lib/api'
 import { useGuard, useAuth } from '@/lib/AuthContext'
@@ -365,6 +366,7 @@ export default function AppDetailPage() {
   const sections = [
     can('app.env.read', name) && ['env', 'Environment', 'Secrets and config'],
     ['rollout', 'Deploy strategy', 'Standard, canary or blue-green'],
+    ['domains', 'Domains', 'Addresses and your own domain'],
     ['public', 'Public URL', 'Share it on the internet'],
     ['alerts', 'Alerts', 'Who hears about crashes'],
     ['production', 'Production', 'Who ships to production'],
@@ -515,6 +517,7 @@ export default function AppDetailPage() {
                 <EnvSection repoName={name} canWrite={can('app.env.write', name)} initialKey={typeof router.query.key === 'string' ? router.query.key : ''} onConfirm={setConfirm} />
               )}
               {currentSection === 'rollout' && <CanaryPanel repoName={name} part="strategy" />}
+              {currentSection === 'domains' && <AppDomains repoName={name} />}
               {currentSection === 'public' && <PublicUrl repoName={name} />}
               {currentSection === 'alerts' && <AlertSettings repoName={name} />}
               {currentSection === 'production' && <ProductionPanel repoName={name} />}

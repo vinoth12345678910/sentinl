@@ -32,7 +32,7 @@ run_pipeline() {
   setup_scripts
   export STUB_LOG="$TMP/calls.log"; : > "$STUB_LOG"
   rm -f "$TMP/repos/app/.deploy.lock"
-  (cd "$TMP/scripts" && env "$@" PATH="$TMP/bin:$PATH" REPOS_DIR="$TMP/repos" \
+  (cd "$TMP/scripts" && env BASE_DOMAIN=example.test "$@" PATH="$TMP/bin:$PATH" REPOS_DIR="$TMP/repos" \
      BACKEND_URL=http://127.0.0.1:9 SENTINEL_API_KEY=k \
      bash ./pipeline.sh app dep-1 https://github.com/x/app abc 8080 3000 /health "" main >/dev/null 2>&1)
   RC=$?
@@ -98,5 +98,18 @@ has nginx-config && { echo "FAIL J: nginx must not be regenerated while a canary
 # H. Guard runs after clone and before build
 run_pipeline X=1
 check "H: stage order" "$CALLS" "clone_pull preflight build deploy verify nginx-config "
+
+# K. Routing modes (Admin, Domain). nginx mode is every case above.
+#    tunnel: Cloudflare serves HTTPS and Sentinel pushes the routes, so neither nginx nor certbot is touched.
+run_pipeline ROUTING_MODE=tunnel
+check "K: tunnel mode succeeds" "$RC" "0"
+check "K: tunnel mode runs no nginx and no certificate step" "$CALLS" "clone_pull preflight build deploy verify "
+#    none: no base domain, so there is nothing to route; the deploy still succeeds and the app stays on its port.
+run_pipeline BASE_DOMAIN=
+check "K: no base domain succeeds" "$RC" "0"
+check "K: no base domain runs no nginx and no certificate step" "$CALLS" "clone_pull preflight build deploy verify "
+#    a hostile folder name never becomes a path
+run_pipeline SOURCE_SUBDIR=../../etc
+check "K: a path-like SOURCE_SUBDIR is refused before any stage" "$CALLS" ""
 
 [ "$FAIL" = 0 ] && echo "all pipeline_flow tests passed" || { echo "pipeline_flow tests FAILED"; exit 1; }

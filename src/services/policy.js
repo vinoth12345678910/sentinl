@@ -64,6 +64,7 @@ const TABLE = [
   ['GET', '/monitoring/health', 'auth'],
   ['GET', '/teams', 'auth'],
   ['GET', '/teams/:id', 'auth'],
+  ['GET', '/settings/domain', 'auth'],                              // no secrets: the base domain and the routing status
 
   // ---- organization level ---------------------------------------------------------------------------------------
   ['POST', '/apps/import', org('app.create')],
@@ -84,6 +85,10 @@ const TABLE = [
   ['GET', '/trail', org('trail.view')],
   ['GET', '/overview/admin', org('trail.view')],
   ['GET', '/trail/export', org('trail.view')],
+  ['PUT', '/settings/domain', org('settings.manage')],
+  ['POST', '/settings/cloudflare', org('settings.manage')],
+  ['POST', '/settings/cloudflare/sync', org('settings.manage')],
+  ['DELETE', '/settings/cloudflare', org('settings.manage')],
   ['GET', '/keys', org('keys.manage')],
   ['POST', '/keys/rotate', org('keys.manage')],
   ['GET', '/users', org('members.manage')],
@@ -145,6 +150,8 @@ const TABLE = [
   ['POST', '/apps/:repoName/custom-domains/:domain', app('app.manage')],
   ['DELETE', '/apps/:repoName/custom-domains/:domain', app('app.manage')],
   ['POST', '/apps/:repoName/domains', app('app.manage')],
+  ['POST', '/apps/:repoName/domains/:id/verify', app('app.manage')],
+  ['POST', '/apps/:repoName/custom-domains/:domain/verify', app('app.manage')],
   ['DELETE', '/apps/:repoName/domains/:id', app('app.manage')],
   ['PUT', '/apps/:repoName/alerts', app('app.manage')],
   ['POST', '/apps/:repoName/alerts/test', app('app.manage')],

@@ -38,7 +38,8 @@ const config = {
   SCRIPTS_PATH: scriptsPath,
   DATA_PATH: process.env.DATA_PATH || path.join(__dirname, '../data'),
   BACKEND_URL: process.env.BACKEND_URL || 'http://localhost:3000',
-  BASE_DOMAIN: process.env.BASE_DOMAIN || 'vinoth-sntl.uk',
+  // The domain apps get subdomains of: BASE_DOMAIN, or the one saved from the dashboard/CLI. "" = none set.
+  get BASE_DOMAIN() { return require('./services/settingsService').baseDomain(); },
 };
 
 module.exports = config;

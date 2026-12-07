@@ -17,8 +17,9 @@ The `.env` file contains `GITHUB_WEBHOOK_SECRET`, `SENTINEL_API_KEY`, and `JWT_A
 Add to `.env`:
 ```env
 NODE_ENV=production
-CORS_ORIGIN=https://vinoth-sntl.uk
-ALLOWED_HOSTS=vinoth-sntl.uk,api.vinoth-sntl.uk
+CORS_ORIGIN=https://sentinel.mycompany.com
+# the base domain and sentinel.<base> are accepted automatically once a domain is set up (Admin, Domain)
+ALLOWED_HOSTS=203.0.113.7
 JWT_ACCESS_SECRET=<random-64-bytes-hex>
 JWT_REFRESH_SECRET=<random-64-bytes-hex>
 ```

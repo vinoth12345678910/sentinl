@@ -137,8 +137,8 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       if (teamService.getMode() === 'team') teamService.setProtection(appName, { require_approval: true });
     }
     if (isProd) {
-      const domain = `${appName.toLowerCase()}.${config.BASE_DOMAIN}`;
-      appConfigService.updateAppConfig(appName, { domain });
+      // An app gets <app>.<base domain> only when a base domain is set up (Admin, Domain). Otherwise it keeps its port.
+      if (config.BASE_DOMAIN) appConfigService.updateAppConfig(appName, { domain: `${appName.toLowerCase()}.${config.BASE_DOMAIN}` });
       if (appName.toLowerCase() === 'sentinel') {
         appConfigService.updateAppConfig(appName, { is_sentinel: true, container_port: null });
       }
