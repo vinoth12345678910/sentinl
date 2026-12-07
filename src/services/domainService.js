@@ -143,6 +143,22 @@ function routingMode() {
   return settingsService.baseDomain() ? 'nginx' : 'none';
 }
 
+/**
+ * The address GitHub can reach this server at, or null. With Cloudflare connected it is https://sentinel.<base>; otherwise
+ * PUBLIC_URL (set by the operator when the server is reachable some other way). localhost is never public.
+ */
+function publicUrl() {
+  const base = settingsService.baseDomain();
+  try { if (base && require('./cloudflareService').isConnected()) return `https://sentinel.${base}`; } catch { /* not connected */ }
+  const env = String(process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^\s/]+\.[^\s/]+/.test(env) && !/^https?:\/\/(localhost|127\.|\[::1\])/.test(env) ? env : null;
+}
+
+function webhookUrl() {
+  const u = publicUrl();
+  return u ? `${u}/webhook` : null;
+}
+
 /** Apply the app's current domains to whatever serves them. Runs in the background; failures are logged. */
 function applyRouting(repoName) {
   const mode = routingMode();
@@ -167,6 +183,6 @@ function applyRouting(repoName) {
 }
 
 module.exports = {
-  DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting,
+  DomainError, setResolver, add, list, verify, remove, challenge, ownerOf, routedDomains, routingMode, applyRouting, publicUrl, webhookUrl,
   insideZone, reserved, cleanForAdd, scriptsDir: () => path.resolve(config.SCRIPTS_PATH),
 };

@@ -61,6 +61,15 @@ One install, two ways to work. Sentinel starts **solo**: every deploy goes strai
 - **Forks:** a member connects their own fork (App, Settings, Forks) and adds a webhook in it. Each pushed branch becomes a preview named after them (`dana-feature`), built from the fork in its own folder with **only preview variables**. A push from a repository that is not connected is ignored.
 - **Variables** carry a scope: `production`, `preview` or `all`. A fork build gets only `preview`. Existing variables keep the scope `all`.
 
+## GitHub
+
+1. **Once, an owner:** create an OAuth app on GitHub (Settings, Developer settings, OAuth Apps), tick **Enable Device Flow**, and paste its Client ID in Sentinel (Settings, GitHub, or `sentinel github client-id <id>`).
+2. **Everyone:** Settings, **Connect GitHub** (or `sentinel github login`). GitHub shows a short code; type it at github.com/login/device. No public address and no callback are needed, so it works behind a router.
+3. **Import** a repository from the list (your own, shared with you, and your organizations'; forks included) or paste a link. The app uses the repository's own default branch, keeps the variables you entered, and the **push webhook is registered for you** once GitHub can reach the server (a connected domain does that).
+4. **Private repositories** are cloned with your GitHub account; the token reaches git through its environment only (never in a URL, a file or a log). A repository nobody can read fails with a clear reason: "connect GitHub with an account that can read it".
+
+Sentinel builds from the repository's **Dockerfile**, so there are no separate build or start commands.
+
 ## Your own domain
 
 Buy a domain, connect it once, and every app gets its own address: `my-app.mycompany.com`. Previews of other branches get `branch--my-app.mycompany.com`, and the dashboard is `sentinel.mycompany.com`.

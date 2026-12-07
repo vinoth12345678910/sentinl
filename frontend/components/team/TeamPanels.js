@@ -144,7 +144,12 @@ export function ForksPanel({ repoName }) {
   const add = async (e) => {
     e.preventDefault()
     setBusy(true); setError('')
-    try { await api.addSource(repoName, name.trim()); toast.success('Fork connected', { description: 'Push to it and the branch appears as a preview.' }); setName(''); load() }
+    try {
+      const r = await api.addSource(repoName, name.trim())
+      const hook = r && r.webhook
+      toast.success('Fork connected', { description: hook && hook.registered ? 'The webhook is set up on your fork. Push a branch and it appears as a preview.' : (hook && hook.message) || 'Push to it and the branch appears as a preview.' })
+      setName(''); load()
+    }
     catch (err) { setError(err.message) } finally { setBusy(false) }
   }
   const remove = async (id) => {

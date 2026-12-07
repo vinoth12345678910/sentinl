@@ -59,6 +59,8 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
     BASE_DOMAIN: config.BASE_DOMAIN,
     NODE_BIN: toPosix(process.execPath), // the Pre-flight Guard runs with the same node as the server
     ROLLBACK_TARGET_IMAGE: '', // a normal deploy must never inherit a rollback target
+    // Private repositories: the person's GitHub token reaches git through the environment only (never a URL or a file).
+    ...require('./githubService').gitAuthEnv(require('./githubService').tokenForApp(repoName, opts.gitUserId), repoUrl),
     // How apps get their address: tunnel (Cloudflare), nginx, or none (no base domain). See scripts/pipeline.sh.
     ROUTING_MODE: require('./domainService').routingMode(),
     // The app's own production branch (empty = main or master), and the real git branch to check out when the

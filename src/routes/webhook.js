@@ -184,6 +184,7 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       envKind: teamService.envKind({ production: isProd, fork }),
       sourceSubdir,
       gitBranch: branch,
+      gitUserId: source.status === 'known' ? source.user_id : null, // a fork is cloned with its owner's GitHub token
     });
     res.status(200).json({ deployment_id: deployment.deployment_id, is_preview: isPreview, fork });
   } catch (err) {

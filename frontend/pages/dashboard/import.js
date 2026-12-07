@@ -2,6 +2,7 @@
 // Data: GET /github/repos, POST /github/import, GET /deployments/:id (polled).
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
+import { toast } from 'sonner'
 import Link from 'next/link'
 import { Lock, Search, SquarePen, Rocket, ArrowRight } from 'lucide-react'
 import AppShell from '@/components/shell/AppShell'
@@ -18,12 +19,10 @@ import { useGuard } from '@/lib/AuthContext'
 const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }]
 const FIELDS = [
   { id: 'branch', label: 'Branch', placeholder: 'main' },
-  { id: 'build_cmd', label: 'Build command', placeholder: 'npm install && npm run build', mono: true },
-  { id: 'start_cmd', label: 'Start command', placeholder: 'npm start', mono: true },
   { id: 'port', label: 'Container port', placeholder: '3000' },
   { id: 'health_path', label: 'Health check path', placeholder: '/health' },
 ]
-const DEFAULTS = { branch: 'main', build_cmd: '', start_cmd: '', port: '3000', health_path: '/health' }
+const DEFAULTS = { branch: 'main', port: '3000', health_path: '/health' }
 const FINAL = ['SUCCESS', 'FAILED', 'CANCELLED']
 
 export default function ImportPage() {
@@ -70,12 +69,13 @@ export default function ImportPage() {
         repo_name: r.name,
         repo_url: r.url,
         branch: config.branch.trim() || 'main',
-        build_command: config.build_cmd.trim() || undefined,
-        start_command: config.start_cmd.trim() || undefined,
         container_port: parseInt(config.port, 10) || 3000,
         health_path: config.health_path.trim() || '/health',
       })
       const id = res?.app?.deployment_id
+      const hook = res?.webhook
+      if (hook && !hook.registered && hook.message) toast.message('Pushes will not deploy by themselves yet', { description: hook.message, duration: 12000 })
+      if (res?.pending_approval) toast.message('Waiting for an owner', { description: 'The first production deploy needs an owner\'s approval.' })
       setDeploying(x => ({ ...x, id, status: id ? 'deploying' : 'SUCCESS', log: [...x.log, `Imported ${r.name}.`, id ? 'Building and deploying…' : 'Deployment started.'] }))
     } catch (err) { setError(err.message || 'Could not deploy'); setDeploying(null) }
   }
@@ -136,7 +136,7 @@ export default function ImportPage() {
                     </div>
                     {r.registered
                       ? <Button variant="outline" size="sm" asChild><Link href={appHref(r.name)}>Open</Link></Button>
-                      : <Button size="sm" onClick={() => { setConfig(DEFAULTS); setRepo(r) }}><Rocket /> Deploy</Button>}
+                      : <Button size="sm" onClick={() => { setConfig({ ...DEFAULTS, branch: r.default_branch || 'main' }); setRepo(r) }}><Rocket /> Deploy</Button>}
                   </li>
                 ))}
               </ul>

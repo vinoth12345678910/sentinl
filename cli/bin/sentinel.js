@@ -296,17 +296,22 @@ async function cmdDeploy(pos, flags) {
     if (!isUrl) die(`App "${repoName}" not found. Pass a GitHub URL to import and deploy it.`);
     console.log(`Importing ${repoName} from ${repoUrl}...`);
     const created = await api('POST', '/apps/import', {
-      body: { repo_name: repoName, repo_url: repoUrl, container_port: containerPort, health_path: flags.health || '/health' },
+      // No --branch: the repository's own default branch is used.
+      body: { repo_name: repoName, repo_url: repoUrl, container_port: containerPort, health_path: flags.health || '/health', ...(flags.branch ? { branch: flags.branch } : {}) },
       flags,
     });
-    deploymentId = created.deployment_id || null;
-    if (branch !== 'main' || !deploymentId) {
+    // The import already starts the first deployment (its id is inside `app`): starting another here deployed twice.
+    deploymentId = (created.app && created.app.deployment_id) || null;
+    if (created.webhook && !created.webhook.registered && created.webhook.message) console.log(`Note: ${created.webhook.message}`);
+    if (created.pending_approval) { console.log('Imported. The first production deploy is waiting for an owner to approve it (Dashboard, the app, Overview).'); return; }
+    if (!deploymentId) {
       const trig = await api('POST', `/apps/${encodeURIComponent(repoName)}/deploy`, { body: { branch }, flags });
       deploymentId = trig.deployment_id;
     }
   } else {
     console.log(`Triggering deploy for ${repoName} (branch: ${branch})...`);
     const trig = await api('POST', `/apps/${encodeURIComponent(repoName)}/deploy`, { body: { branch }, flags });
+    if (trig.state === 'AWAITING_APPROVAL') { console.log(trig.message); return; }
     deploymentId = trig.deployment_id;
   }
 
@@ -368,6 +373,49 @@ async function cmdTunnel(pos, flags) {
     return;
   }
   die(`Unknown tunnel action "${action}". Use status, on, or off.`);
+}
+
+// sentinel github                      status: is GitHub set up, are you connected, can GitHub reach this server
+// sentinel github login                connect your GitHub account with a device code (works behind NAT)
+// sentinel github client-id <id>       (owner) save the GitHub OAuth app's Client ID once
+// sentinel github webhook <app>        (re)register the push webhook for an app
+async function cmdGithub(pos, flags) {
+  const [action = 'status', a] = pos;
+  if (action === 'status') {
+    const s = await api('GET', '/github/status', { flags });
+    console.log(`GitHub sign-in set up: ${s.device_flow ? 'yes (device code)' : s.web_flow ? 'yes (redirect)' : 'no  (an owner runs: sentinel github client-id <id>)'}`);
+    console.log(`You are connected:     ${s.connected ? `yes (${s.username})` : 'no  (run: sentinel github login)'}`);
+    console.log(`GitHub can reach us:   ${s.webhook_ready ? `yes (${s.public_url})` : 'no  (connect a domain: sentinel domain cloudflare <domain>)'}`);
+    return;
+  }
+  if (action === 'client-id') {
+    if (!a) die('Usage: sentinel github client-id <GitHub OAuth app Client ID>   (enable "Device Flow" on that app)');
+    await api('PUT', '/settings/github', { body: { client_id: a }, flags });
+    console.log('Saved. Everyone can now run: sentinel github login');
+    return;
+  }
+  if (action === 'login') {
+    const f = await api('POST', '/github/device/start', { flags });
+    console.log(`\nOpen ${f.verification_uri} and enter the code:\n\n    ${f.user_code}\n`);
+    console.log('Waiting for you to approve it...');
+    let wait = f.interval;
+    const until = Date.now() + f.expires_in * 1000;
+    while (Date.now() < until) {
+      await sleep((wait + 0.3) * 1000);
+      const r = await api('POST', '/github/device/poll', { body: { session: f.session }, flags });
+      if (r.status === 'connected') return console.log(`Connected to GitHub as ${r.username}.`);
+      if (r.status === 'denied') die('You declined the request on GitHub.');
+      if (r.status === 'expired') die('The code expired. Run `sentinel github login` again.');
+      wait = r.interval || wait;
+    }
+    die('The code expired. Run `sentinel github login` again.');
+  }
+  if (action === 'webhook') {
+    if (!a) die('Usage: sentinel github webhook <app>');
+    const r = await api('POST', `/apps/${encodeURIComponent(a)}/webhook`, { flags }).catch((e) => { throw new Error(e.message); });
+    return console.log(`Webhook registered: ${r.url}`);
+  }
+  die(`Unknown github action "${action}". Use status, login, client-id or webhook.`);
 }
 
 // sentinel domain                               show the base domain and how apps are routed
@@ -512,6 +560,7 @@ Usage:
   sentinel deploy <github-url|app> [--branch main] [--port 3000] [--public]
   sentinel logs <app> [--tail 100] [-f]                Show or stream redacted runtime logs
   sentinel tunnel <app> [status|on|off] [--token <eyJ...> --public-url https://...]
+  sentinel github [login | client-id <id> | webhook <app>]   Connect your GitHub account (device code) and webhooks
   sentinel domain [set <domain> | cloudflare <domain> | disconnect | add <app> <domain> | verify <app> <domain>]
                                                        Base domain, Cloudflare tunnel and per-app domains
   sentinel env <app> [list | set KEY=VAL | del KEY]    Manage encrypted env vars
@@ -536,6 +585,7 @@ async function main() {
     case 'deploy': return await cmdDeploy(rest, flags);
     case 'tunnel': return await cmdTunnel(rest, flags);
     case 'domain': return await cmdDomain(rest, flags);
+    case 'github': return await cmdGithub(rest, flags);
     case 'logs': return await cmdLogs(rest, flags);
     case 'env': return await cmdEnv(rest, flags);
     case 'autopsies': return await cmdAutopsies(rest, flags);

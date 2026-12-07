@@ -185,7 +185,7 @@ function removeSource(repoName, id) {
 function resolveSource({ repoName, fullName }) {
   if (fullName) {
     const s = findSource(fullName);
-    if (s) return { status: 'known', repo_name: s.repo_name, kind: s.kind };
+    if (s) return { status: 'known', repo_name: s.repo_name, kind: s.kind, user_id: s.user_id || null };
   }
   const app = appSettings(repoName);
   if (!app) return { status: 'new' };

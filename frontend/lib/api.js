@@ -190,6 +190,11 @@ class ApiClient {
   deleteUser(id) { return this.delete(`/users/${encodeURIComponent(id)}`) }
   getGithubRepos() { return this.get('/github/repos') }
   importGithubRepo(data) { return this.post('/apps/import', data) }
+  getGithubStatus() { return this.get('/github/status') }
+  startGithubDevice() { return this.post('/github/device/start') }
+  pollGithubDevice(session) { return this.post('/github/device/poll', { session }) }
+  setGithubClientId(clientId) { return this.put('/settings/github', { client_id: clientId }) }
+  ensureWebhook(name) { return this.post(`/apps/${encodeURIComponent(name)}/webhook`) }
   disconnectGithub() { return this.post('/auth/github/disconnect') }
 
   // ---- Safe rollout, Pre-flight Guard, Flight Recorder, alerts, security add-ons ----

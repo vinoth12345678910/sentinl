@@ -386,7 +386,7 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
     appCfg.container_port || 3000,
     appCfg.health_path || '/health',
     branch,
-    { envKind: teamService.envKind({ production: decision.production, fork: false }) },
+    { envKind: teamService.envKind({ production: decision.production, fork: false }), gitUserId: req.user.id === 0 ? null : req.user.id },
   );
 
   logger.log(repoName, 'INFO', deployment.deployment_id, `Manual deploy triggered for branch ${branch} by ${req.user.username || 'api'}`);

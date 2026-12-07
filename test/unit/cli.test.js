@@ -147,6 +147,29 @@ t('CLI signup --invite sends the invite the API expects', async () => {
   assert.notStrictEqual(none.status, 0, 'signup without an invite must still be refused');
 });
 
+t('CLI github: status says what is missing, an owner saves the Client ID, and a bad one is refused', async () => {
+  const s1 = await runCli(['github']);
+  assert.strictEqual(s1.status, 0, s1.stderr);
+  assert(s1.stdout.includes('sign-in set up: no') && s1.stdout.includes('sentinel github client-id'), s1.stdout);
+  assert(s1.stdout.includes('GitHub can reach us:   no'), s1.stdout);
+  assert.notStrictEqual((await runCli(['github', 'client-id', 'x'])).status, 0, 'does not look like a Client ID');
+  assert.strictEqual((await runCli(['github', 'client-id', 'Iv1.testclientid01'])).status, 0);
+  const s2 = await runCli(['github']);
+  assert(s2.stdout.includes('sign-in set up: yes (device code)') && s2.stdout.includes('You are connected:     no'), s2.stdout);
+  const login = await runCli(['github', 'login']);
+  assert.notStrictEqual(login.status, 0, 'no GitHub reachable in this test: must fail cleanly, not hang');
+  assert.notStrictEqual((await runCli(['github', 'frobnicate'])).status, 0);
+});
+
+t('CLI deploy of a new repository imports it and starts exactly ONE deployment (it used to start two)', async () => {
+  const deploymentService = require('../../src/services/deploymentService');
+  const out = await runCli(['deploy', 'https://github.com/acme/imported', '--no-wait']);
+  assert.strictEqual(out.status, 0, out.stderr);
+  assert(out.stdout.includes('Importing imported'), out.stdout);
+  assert(/Note: GitHub cannot reach this server yet/.test(out.stdout), 'it says pushes will not auto-deploy yet');
+  assert.strictEqual(deploymentService.listByApp('imported').length, 1, 'one import = one deployment');
+});
+
 t('CLI domain: set the base domain, see the status, add a custom domain and get the DNS proof to publish', async () => {
   const none = await runCli(['domain']);
   assert.strictEqual(none.status, 0, none.stderr);

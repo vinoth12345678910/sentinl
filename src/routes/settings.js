@@ -50,6 +50,20 @@ router.put('/settings/domain', authMiddleware, apiRateLimiter, (req, res) => {
   res.json(describe());
 });
 
+// The GitHub OAuth app's Client ID (not a secret): with it, people connect GitHub by typing a code, no public callback.
+router.put('/settings/github', authMiddleware, apiRateLimiter, (req, res) => {
+  if (process.env.GITHUB_OAUTH_CLIENT_ID) return res.status(409).json({ message: 'GITHUB_OAUTH_CLIENT_ID is set in the server environment; change it there' });
+  const id = req.body && typeof req.body.client_id === 'string' ? req.body.client_id.trim() : '';
+  if (id === '') {
+    settingsService.del('github_client_id');
+  } else {
+    if (!/^[A-Za-z0-9._-]{8,64}$/.test(id)) return res.status(400).json({ message: 'That does not look like a GitHub OAuth Client ID (for example Ov23liAbC123dEf456Gh)' });
+    settingsService.set('github_client_id', id);
+  }
+  auditLogService.log(req.user, 'settings.github', 'settings', 'github_client_id', { set: !!id });
+  res.json({ client_id_set: !!id });
+});
+
 router.post('/settings/cloudflare', authMiddleware, apiRateLimiter, async (req, res) => {
   const { api_token: token, base_domain: base } = req.body || {};
   try {

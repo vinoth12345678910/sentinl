@@ -55,14 +55,18 @@ router.get('/apps/:repoName/sources', authMiddleware, apiRateLimiter, (req, res)
   res.json(teamService.listSources(repoName));
 });
 
-router.post('/apps/:repoName/sources', authMiddleware, apiRateLimiter, (req, res) => {
+router.post('/apps/:repoName/sources', authMiddleware, apiRateLimiter, async (req, res) => {
   const repoName = appGuard(req, res); if (!repoName) return;
   const fullName = req.body && typeof req.body.full_name === 'string' ? req.body.full_name.trim() : '';
+  let source;
   try {
-    const source = teamService.registerSource({ repoName, fullName, kind: 'fork', userId: req.user.id === 0 ? null : req.user.id });
+    source = teamService.registerSource({ repoName, fullName, kind: 'fork', userId: req.user.id === 0 ? null : req.user.id });
     auditLogService.log(req.user, 'app.source_add', 'app', repoName, { full_name: fullName });
-    res.status(201).json(source);
-  } catch (err) { res.status(err.message.includes('already') ? 409 : 400).json({ message: err.message }); }
+  } catch (err) { return res.status(err.message.includes('already') ? 409 : 400).json({ message: err.message }); }
+  // Register the push webhook on the fork with the member's own GitHub account, so branches they push deploy by themselves.
+  const token = req.user.id === 0 ? null : require('../services/githubService').getUserToken(req.user.id);
+  const webhook = await require('./github').ensureWebhook(token, fullName);
+  res.status(201).json({ ...source, webhook });
 });
 
 router.delete('/apps/:repoName/sources/:id', authMiddleware, apiRateLimiter, (req, res) => {
