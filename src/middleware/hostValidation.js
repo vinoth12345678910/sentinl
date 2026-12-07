@@ -25,7 +25,9 @@ function hostValidation(req, res, next) {
   // "host:port" -> "host" (an IPv6 literal keeps its brackets)
   const hostname = lower.startsWith('[') ? lower.slice(0, lower.indexOf(']') + 1) : lower.split(':')[0];
   const names = allowedNames();
-  if (!names.has(lower) && !names.has(hostname)) {
+  // A bare IP address is fine: DNS rebinding needs a NAME, and a fresh server is first opened as http://<its ip>:3000.
+  const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname);
+  if (!isIp && !names.has(lower) && !names.has(hostname)) {
     return res.status(400).json({ message: 'Invalid host header' });
   }
   next();

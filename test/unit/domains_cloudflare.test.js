@@ -131,7 +131,9 @@ t('no base domain yet: the old hardcoded domain is gone and only local hosts are
   assert.strictEqual(require('../../src/config').BASE_DOMAIN, '');
   assert.strictEqual(await withHost('localhost:3000'), 200);
   assert.strictEqual(await withHost('127.0.0.1'), 200);
-  for (const h of ['vinoth-sntl.uk', 'api.vinoth-sntl.uk', 'sentinel.mycompany.com', 'evil.example']) assert.strictEqual(await withHost(h), 400, h);
+  for (const h of ['vinoth-sntl.uk', 'api.vinoth-sntl.uk', 'sentinel.mycompany.com', 'evil.example', '1.2.3.4.evil.example']) assert.strictEqual(await withHost(h), 400, h);
+  assert.strictEqual(await withHost('203.0.113.50:3000'), 200, 'a bare IP works: a fresh server is first opened as http://<ip>:3000');
+  assert.strictEqual(await withHost('[2001:db8::1]:3000'), 200, 'and an IPv6 literal');
 });
 
 t('settings: anyone signed in can read the domain status; only an owner can change it', async () => {

@@ -50,16 +50,15 @@ app.use('/', webhookRoutes);
 
 app.use(express.json({ limit: '1mb' }));
 
-// Local dev only: in production nginx strips the /sentinel base path before
-// proxying here. Without nginx, strip it ourselves so the Next export loads.
-if (process.env.NODE_ENV !== 'production') {
-  app.use((req, res, next) => {
-    if (req.url === '/sentinel' || req.url.startsWith('/sentinel/') || req.url.startsWith('/sentinel?')) {
-      req.url = req.url.slice('/sentinel'.length) || '/';
-    }
-    next();
-  });
-}
+// The dashboard lives under the /sentinel base path. Behind nginx the prefix is already removed before it gets here;
+// without nginx (Docker, the Cloudflare tunnel, development) we remove it ourselves. Harmless when it is not there,
+// so this no longer depends on NODE_ENV (which also decides how safe cookies are).
+app.use((req, res, next) => {
+  if (req.url === '/sentinel' || req.url.startsWith('/sentinel/') || req.url.startsWith('/sentinel?')) {
+    req.url = req.url.slice('/sentinel'.length) || '/';
+  }
+  next();
+});
 
 // Access policy (services/policy.js): who may call what. Deny by default.
 app.use(enforcePolicy);

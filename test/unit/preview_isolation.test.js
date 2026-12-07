@@ -78,6 +78,13 @@ const appConfigService = require('../../src/services/appConfigService');
     } finally { srv.close(); }
   });
 
+  await check('allocatePort avoids ports Docker already publishes (other apps on the host, seen from inside a container)', async () => {
+    const p = await allocatePort('newapp', { isPortFree: async () => true, publishedPorts: async () => new Set([4001, 4002, 4003]) });
+    assert.strictEqual(p, 4004, 'skipped 4000 (Sentinel itself, in this test) and 4001-4003 (published by other containers)');
+    const none = await allocatePort('newapp', { isPortFree: async () => true, publishedPorts: async () => new Set() });
+    assert.strictEqual(none, 4003, 'with nothing published only the ports of known apps (4001, 4002 from the test above) and Sentinel (4000) are skipped');
+  });
+
   await check('allocatePort fails clearly when nothing is free', async () => {
     await assert.rejects(allocatePort('newapp', { isPortFree: async () => false }), /No free host port/);
   });

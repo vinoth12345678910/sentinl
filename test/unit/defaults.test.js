@@ -12,11 +12,12 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'sntl-defaults-'));
 let failed = 0;
 const t = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n  ${e.message}`); } };
 
-t('first start generates the three secrets and stores them privately', () => {
+t('first start generates every required secret and stores them privately', () => {
   const dir = path.join(TMP, 'a'); const env = {};
   const r = applyDefaults({ dataPath: dir, env });
-  assert.deepStrictEqual(r.generated.sort(), ['AUDIT_CHAIN_KEY', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']);
-  for (const k of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY']) assert(/^[a-f0-9]{64}$/.test(env[k]), k);
+  assert.deepStrictEqual(r.generated.sort(), ['AUDIT_CHAIN_KEY', 'GITHUB_WEBHOOK_SECRET', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'SENTINEL_API_KEY']);
+  for (const k of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY', 'SENTINEL_API_KEY', 'GITHUB_WEBHOOK_SECRET']) assert(/^[a-f0-9]{64}$/.test(env[k]), k);
+  assert.strictEqual(new Set(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY', 'SENTINEL_API_KEY', 'GITHUB_WEBHOOK_SECRET'].map((k) => env[k])).size, 5, 'all different');
   assert.notStrictEqual(env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET);
   assert.strictEqual(fs.statSync(path.join(dir, 'secrets.json')).mode & 0o777, 0o600);
 });
@@ -37,7 +38,7 @@ t('values set by the operator always win and are not written to the file', () =>
   assert.strictEqual(env.JWT_ACCESS_SECRET, 'operator-access-secret-0123456789abcdef');
   assert.strictEqual(env.AUDIT_CHAIN_KEY, 'operator-chain-key-0123456789');
   const stored = JSON.parse(fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8'));
-  assert.deepStrictEqual(Object.keys(stored), ['JWT_REFRESH_SECRET']);
+  assert.deepStrictEqual(Object.keys(stored).sort(), ['GITHUB_WEBHOOK_SECRET', 'JWT_REFRESH_SECRET', 'SENTINEL_API_KEY']);
 });
 
 t('safety switches are on by default', () => {
@@ -62,7 +63,7 @@ t('a corrupt or short secrets file is replaced, not trusted', () => {
   fs.writeFileSync(path.join(dir, 'secrets.json'), '{"JWT_ACCESS_SECRET":"short"');
   const env = {};
   const r = applyDefaults({ dataPath: dir, env });
-  assert.strictEqual(r.generated.length, 3);
+  assert.strictEqual(r.generated.length, 5);
   assert(env.JWT_ACCESS_SECRET.length === 64);
 });
 
@@ -75,9 +76,30 @@ t('REAL restart: a token signed before a restart still verifies after it', () =>
   };
   const sign = `const a=require('${ROOT}/src/services/authService');process.stdout.write(a.generateAccessToken({id:7,username:'u',role:'owner'}))`;
   const verify = `const a=require('${ROOT}/src/services/authService');const d=a.verifyAccessToken(process.argv[1]);process.stdout.write(d?String(d.id):'INVALID')`;
-  const token = execFileSync(process.execPath, ['-e', sign], { env }).toString();
-  const result = execFileSync(process.execPath, ['-e', verify, token], { env }).toString();
+  const token = execFileSync(process.execPath, ['-e', sign], { env, cwd: dir }).toString();
+  const result = execFileSync(process.execPath, ['-e', verify, token], { env, cwd: dir }).toString();
   assert.strictEqual(result, '7', 'token from the previous run was rejected after restart');
+});
+
+t('REAL start with an empty environment: the server comes up on its own secrets and keeps them across a restart', () => {
+  const dir = path.join(TMP, 'h'); fs.mkdirSync(dir, { recursive: true });
+  const repos = path.join(TMP, 'h-repos'); fs.mkdirSync(repos);
+  const env = { PATH: process.env.PATH, DATA_PATH: dir, REPOS_BASE_PATH: repos, SCRIPTS_PATH: path.join(ROOT, 'scripts') }; // no webhook secret, no API key
+  const probe = `const c=require('${ROOT}/src/config');process.stdout.write([c.GITHUB_WEBHOOK_SECRET.length,c.SENTINEL_API_KEY.length,c.SENTINEL_API_KEY].join(' '))`;
+  // cwd = the empty temp folder: dotenv must not read this repository's own .env
+  const a = execFileSync(process.execPath, ['-e', probe], { env, cwd: dir }).toString().split(' ');
+  const b = execFileSync(process.execPath, ['-e', probe], { env, cwd: dir }).toString().split(' ');
+  assert.deepStrictEqual([a[0], a[1]], ['64', '64']);
+  assert.strictEqual(a[2], b[2], 'the same API key after a restart');
+});
+
+t('the database file is created readable by its owner only (it holds password hashes and the audit log)', () => {
+  const dir = path.join(TMP, 'i'); fs.mkdirSync(dir, { recursive: true });
+  const repos = path.join(TMP, 'i-repos'); fs.mkdirSync(repos);
+  const env = { PATH: process.env.PATH, DATA_PATH: dir, REPOS_BASE_PATH: repos, SCRIPTS_PATH: path.join(ROOT, 'scripts') };
+  execFileSync(process.execPath, ['-e', `require('${ROOT}/src/db').getDb().prepare('select 1').get()`], { env, cwd: dir });
+  assert.strictEqual(fs.statSync(path.join(dir, 'sentinel.db')).mode & 0o777, 0o600);
+  for (const f of ['sentinel.db-wal', 'sentinel.db-shm']) if (fs.existsSync(path.join(dir, f))) assert.strictEqual(fs.statSync(path.join(dir, f)).mode & 0o777, 0o600, f);
 });
 
 fs.rmSync(TMP, { recursive: true, force: true });

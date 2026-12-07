@@ -12,6 +12,8 @@
     "dev": "node --watch server.js",
     "dev:frontend": "npm run dev --prefix frontend",
     "build:frontend": "npm run build --prefix frontend",
+    "pack:npm": "bash scripts/pack-npm.sh",
+    "docker:build": "docker build -t sentinel .",
     "prod": "pm2 start ecosystem.config.js",
     "prod:stop": "pm2 stop sentinel",
     "prod:restart": "pm2 restart sentinel",

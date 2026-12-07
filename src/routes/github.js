@@ -42,7 +42,7 @@ router.get('/auth/github', (req, res) => {
   }
   // The random state is kept in a short-lived cookie and must come back unchanged: it ties the callback to THIS browser.
   const state = crypto.randomBytes(16).toString('hex');
-  res.cookie(STATE_COOKIE, state, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 10 * 60 * 1000, path: '/auth/github' });
+  res.cookie(STATE_COOKIE, state, { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: 10 * 60 * 1000, path: '/auth/github' });
   res.redirect(githubService.getAuthorizationUrl(state));
 });
 

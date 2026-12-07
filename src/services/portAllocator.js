@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const net = require('net');
+const { execFile } = require('child_process');
 const path = require('path');
 const config = require('../config');
 const appConfigService = require('./appConfigService');
@@ -34,8 +35,26 @@ function reservedPorts(exceptRepo) {
   return used;
 }
 
-async function allocatePort(repoName, { start = START, isPortFree = isFree } = {}) {
+/**
+ * Host ports that Docker containers publish right now. When Sentinel itself runs in a container it cannot see what the
+ * HOST listens on, but it can ask Docker, which covers every other app on the machine. Empty when Docker is unreachable.
+ */
+function dockerPublishedPorts() {
+  return new Promise((resolve) => {
+    execFile('docker', ['ps', '--format', '{{.Ports}}'], { timeout: 4000 }, (err, stdout) => {
+      const ports = new Set();
+      if (!err) for (const m of String(stdout).matchAll(/:(\d+)(?:-(\d+))?->/g)) {
+        const from = Number(m[1]); const to = m[2] ? Number(m[2]) : from;
+        for (let p = from; p <= Math.min(to, from + 200); p++) ports.add(p);
+      }
+      resolve(ports);
+    });
+  });
+}
+
+async function allocatePort(repoName, { start = START, isPortFree = isFree, publishedPorts = dockerPublishedPorts } = {}) {
   const used = reservedPorts(repoName);
+  for (const p of await publishedPorts()) used.add(p);
   for (let port = Math.max(start, START), i = 0; i < MAX_TRIES && port <= 65535; port++, i++) {
     if (used.has(port)) continue;
     if (await isPortFree(port)) return port;

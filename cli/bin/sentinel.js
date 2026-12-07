@@ -11,7 +11,12 @@ const readline = require('readline');
 const CONFIG_DIR = process.env.SENTINEL_CONFIG_DIR || path.join(os.homedir(), '.sentinel');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const DEFAULT_URL = 'http://localhost:3000';
-const DEFAULT_IMAGE = process.env.SENTINEL_IMAGE || 'sentinel:local';
+const PKG = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')); } catch { return {}; } })();
+const VERSION = PKG.version || '0.0.0';
+// The image is built from the source that ships inside this package, so installing the package is all it takes (no
+// registry). SENTINEL_IMAGE / --image points at a ready-made image instead.
+const DEFAULT_IMAGE = process.env.SENTINEL_IMAGE || `sentinel:${VERSION}`;
+const VOLUME = 'sentinel-data';
 
 function loadConfig() {
   try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; }
@@ -129,81 +134,113 @@ function die(msg) {
 
 // ---- Docker lifecycle commands ------------------------------------------------
 
-async function cmdUp(flags) {
-  const info = cp.spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
-  if (info.error || info.status !== 0) {
-    die('Docker is not running. Install or start Docker Desktop / Docker Engine first, then re-run `sentinel up`.');
+// Where the server's source and Dockerfile are: inside this package (app/), or the repository when run from a checkout.
+function findContext() {
+  for (const dir of [path.join(__dirname, '..', 'app'), path.join(__dirname, '..', '..')]) {
+    if (fs.existsSync(path.join(dir, 'Dockerfile')) && fs.existsSync(path.join(dir, 'server.js'))) return dir;
   }
+  return null;
+}
 
+function docker(args, opts = {}) { return cp.spawnSync('docker', args, { encoding: 'utf8', ...opts }); }
+
+function requireDocker() {
+  const info = docker(['info', '--format', '{{.ServerVersion}}']);
+  if (info.error || info.status !== 0) {
+    die('Docker is not running. Install or start Docker Desktop / Docker Engine first, then run `sentinel up` again.');
+  }
+}
+
+/** Build the image from the bundled source. The npm package ships the dashboard already built, so only that is used. */
+function buildImage(image) {
+  const ctx = findContext();
+  if (!ctx) die('This install has no server source to build from. Use a ready-made image: `sentinel up --image <name>`.');
+  const prebuilt = fs.existsSync(path.join(ctx, '.sentinel-package')) && fs.existsSync(path.join(ctx, 'frontend', 'out', 'index.html'));
+  console.log(`Building ${image} from ${ctx} (a few minutes the first time)...`);
+  const args = ['build', '-t', image, ...(prebuilt ? ['--build-arg', 'FRONTEND=prebuilt'] : []), ctx];
+  if (docker(args, { stdio: 'inherit' }).status !== 0) die('The image build failed. See the output above.');
+}
+
+function ensureImage(image, flags) {
+  if (docker(['image', 'inspect', image], { stdio: 'ignore' }).status === 0 && !flags.rebuild) return;
+  if (flags.image || process.env.SENTINEL_IMAGE) {
+    console.log(`Pulling ${image}...`);
+    if (docker(['pull', image], { stdio: 'inherit' }).status !== 0) die(`Image "${image}" was not found locally or on its registry.`);
+    return;
+  }
+  buildImage(image);
+}
+
+/** The `docker run` arguments: everything in one /data volume, no secrets on the command line (the server makes its own). */
+function upArgs({ name, image, port, bind, flags }) {
+  const args = [
+    'run', '-d', '--name', name, '--restart', 'unless-stopped',
+    '-p', `${bind}:${port}:3000`,
+    '-v', '/var/run/docker.sock:/var/run/docker.sock',
+    '-v', `${flags.volume || VOLUME}:/data`,
+    '--add-host=host.docker.internal:host-gateway',
+  ];
+  if (flags['public-url']) args.push('-e', `PUBLIC_URL=${flags['public-url']}`);
+  if (flags['allowed-hosts']) args.push('-e', `ALLOWED_HOSTS=${flags['allowed-hosts']}`);
+  if (flags['admin-user'] && flags['admin-pass']) args.push('-e', `ADMIN_USERNAME=${flags['admin-user']}`, '-e', `ADMIN_PASSWORD=${flags['admin-pass']}`);
+  args.push(image);
+  return args;
+}
+
+async function cmdUp(flags) {
+  requireDocker();
   const port = Number(flags.port) || 3000;
   const name = flags.name || 'sentinel';
   const image = flags.image || DEFAULT_IMAGE;
-  const cfg = loadConfig();
-  const apiKey = cfg.localApiKey || crypto.randomBytes(24).toString('hex');
-  const webhookSecret = cfg.localWebhookSecret || crypto.randomBytes(24).toString('hex');
+  const bind = flags.bind || '0.0.0.0';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) die('Invalid --name');
+  if (flags.volume && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(flags.volume)) die('Invalid --volume');
+  if (!/^[0-9a-fA-F:.]+$/.test(bind)) die('Invalid --bind: use an IP address such as 127.0.0.1');
 
-  const checkImg = cp.spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' });
-  if (checkImg.status !== 0) {
-    console.log(`Pulling ${image}...`);
-    const pull = cp.spawnSync('docker', ['pull', image], { stdio: 'inherit' });
-    if (pull.status !== 0) {
-      die(`Image "${image}" not found locally or on registry. If building from source, run \`docker build -t sentinel:local .\` in the repo first.`);
-    }
-  }
-
-  cp.spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
-  const args = [
-    'run', '-d', '--name', name, '--restart', 'unless-stopped',
-    '-p', `${port}:3000`,
-    '-v', '/var/run/docker.sock:/var/run/docker.sock',
-    '-v', 'sentinel_data:/app/data',
-    '-v', 'sentinel_repos:/app/repos',
-    '-v', 'sentinel_logs:/app/logs',
-    '--add-host=host.docker.internal:host-gateway',
-    '-e', 'NODE_ENV=development',
-    '-e', 'PORT=3000',
-    '-e', 'BACKEND_URL=http://localhost:3000',
-    '-e', 'HEALTH_HOST=host.docker.internal',
-    '-e', 'REPOS_BASE_PATH=/app/repos',
-    '-e', 'SCRIPTS_PATH=/app/scripts',
-    '-e', 'DATA_PATH=/app/data',
-    '-e', `GITHUB_WEBHOOK_SECRET=${webhookSecret}`,
-    '-e', `SENTINEL_API_KEY=${apiKey}`,
-  ];
-  if (flags['admin-user'] && flags['admin-pass']) {
-    args.push('-e', `ADMIN_USERNAME=${flags['admin-user']}`, '-e', `ADMIN_PASSWORD=${flags['admin-pass']}`);
-  }
-  args.push(image);
-
-  const run = cp.spawnSync('docker', args, { encoding: 'utf8' });
+  ensureImage(image, flags);
+  docker(['rm', '-f', name], { stdio: 'ignore' });
+  const run = docker(upArgs({ name, image, port, bind, flags }));
   if (run.status !== 0) die((run.stderr || run.stdout || 'docker run failed').trim());
 
   const url = `http://localhost:${port}`;
-  saveConfig({ url, localApiKey: apiKey, localWebhookSecret: webhookSecret, containerName: name });
+  saveConfig({ url, containerName: name, volume: flags.volume || VOLUME });
 
   process.stdout.write(`Starting Sentinel (${name}) on ${url}`);
-  for (let i = 0; i < 20; i++) {
-    try {
-      const r = await fetch(`${url}/health`);
-      if (r.ok) {
-        console.log(' ready!\n');
-        console.log(`  Dashboard: ${url}/sentinel`);
-        console.log(`  Next step: sentinel signup   (or \`sentinel login\`)`);
-        console.log(`  Deploy:    sentinel deploy https://github.com/user/repo --public`);
-        return;
-      }
-    } catch {}
-    process.stdout.write('.');
-    await sleep(500);
+  let up = false;
+  for (let i = 0; i < 120 && !up; i++) {
+    try { up = (await fetch(`${url}/health`)).ok; } catch { /* not yet */ }
+    if (!up) { process.stdout.write('.'); await sleep(500); }
   }
-  console.log('\nContainer started, check logs with `docker logs ' + name + '`.');
+  if (!up) die(`\nIt did not become healthy in a minute. See: docker logs ${name}`);
+  console.log(' ready!\n');
+  console.log(`  Dashboard:  ${url}/sentinel`);
+
+  // The first account becomes the Owner. Offer to create it now (only when someone is at the keyboard).
+  let first = false;
+  try { first = (await (await fetch(`${url}/auth/signup-status`)).json()).first_user === true; } catch { /* ignore */ }
+  if (first && !flags['no-signup'] && process.stdin.isTTY && !(flags['admin-user'] && flags['admin-pass'])) {
+    console.log('\nCreate the Owner account (the first account is the Owner; add people later with invite links):');
+    await cmdSignup([url], flags);
+  } else if (first) {
+    console.log('  Next:       sentinel signup        (the first account becomes the Owner)');
+  }
+  console.log('\n  Next steps: sentinel github client-id <id>, then sentinel github login');
+  console.log('              sentinel domain cloudflare yourdomain.com   (a public address per app, with HTTPS)');
+  console.log('              sentinel deploy https://github.com/you/repo');
+}
+
+function cmdBuild(flags) {
+  requireDocker();
+  if (flags.where) { console.log(findContext() || '(no server source in this install)'); return; }
+  buildImage(flags.image || DEFAULT_IMAGE);
+  console.log('Done. Start it with: sentinel up');
 }
 
 function cmdDown(flags) {
   const name = flags.name || loadConfig().containerName || 'sentinel';
-  const r = cp.spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8' });
+  const r = docker(['rm', '-f', name]);
   if (r.status !== 0) die(`Could not stop container "${name}": ${(r.stderr || '').trim()}`);
-  console.log(`Stopped "${name}". Persistent volumes (sentinel_data, sentinel_repos, sentinel_logs) were kept.`);
+  console.log(`Stopped "${name}". Your data is kept in the "${loadConfig().volume || VOLUME}" volume: \`sentinel up\` brings everything back.`);
 }
 
 async function cmdStatus(flags) {
@@ -549,8 +586,10 @@ function showHelp() {
   console.log(`sentinel-cloud — Self-hosted mini-cloud CLI
 
 Usage:
-  sentinel up [--port 3000] [--image sentinel:local]   Start Sentinel in Docker with persistent volumes
-  sentinel down                                        Stop Sentinel (keeps volumes)
+  sentinel up [--port 3000] [--bind 127.0.0.1] [--volume name] [--public-url https://..] [--no-signup]
+                                                       Start Sentinel in Docker (builds the image the first time)
+  sentinel build [--rebuild]                           Build the Docker image from the source in this package
+  sentinel down                                        Stop Sentinel (your data is kept)
   sentinel status                                      Show server health and login status
 
   sentinel signup [url] [--invite <token>]             Create owner (first user) or invited account
@@ -573,11 +612,13 @@ async function main() {
   const { pos, flags } = parseArgs(process.argv.slice(2));
   const cmd = pos[0];
   const rest = pos.slice(1);
+  if (cmd === 'version' || flags.version) { console.log(VERSION); return; }
   if (!cmd || cmd === 'help' || flags.help) { showHelp(); return; }
 
   switch (cmd) {
     case 'up': return await cmdUp(flags);
     case 'down': return cmdDown(flags);
+    case 'build': return cmdBuild(flags);
     case 'status': return await cmdStatus(flags);
     case 'login': return await cmdLogin(rest, flags);
     case 'signup': return await cmdSignup(rest, flags);

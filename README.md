@@ -45,6 +45,26 @@ The first three are on by default (set the variable yourself to opt out). A cras
 | `AUDIT_CHAIN=1` (default) | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. The key is generated into `data/secrets.json`. |
 | `AI_REVIEW=1`, `AI_ROOT_CAUSE=1` | **AI Review / root cause** with Claude. Your code or crash data leaves the server, so these are opt-in. Not yet run against the live Claude API. |
 
+## Install
+
+You need Docker and Node.js 18+ on the server (a laptop works for a trial).
+
+```bash
+npm install -g sentinel-cloud
+sentinel up                   # builds the image the first time, starts Sentinel, asks you to create the Owner account
+```
+
+Open the address it prints. From there:
+
+1. **Connect GitHub:** Settings, Connect GitHub (a short code; works behind a router). One-time: an owner saves the GitHub OAuth app's Client ID.
+2. **Deploy:** pick a repository from the list, or `sentinel deploy https://github.com/you/repo`.
+3. **Give it a domain:** Admin, Domain (or `sentinel domain cloudflare yourdomain.com`). Every app then gets `<app>.yourdomain.com` with HTTPS, and pushes deploy by themselves.
+4. **Invite your team:** Admin, Members. Developers deploy previews from their branches or forks; an owner approves production.
+
+Everything Sentinel keeps (database, keys, repositories, logs) is in one Docker volume, `sentinel-data`; `sentinel down` keeps it and `sentinel up` brings it all back. Secrets are generated on the first start. Prefer Compose? `docker compose up -d --build`. Sentinel starts and stops containers through the Docker socket of the machine it runs on, so install it on a server whose users you trust.
+
+**Limits of the Docker install:** canary and blue-green deploys need nginx and its traffic split, so they need Sentinel running directly on the host (see Setup below); the Cloudflare tunnel, previews, rollbacks, alerts and everything else work in Docker.
+
 ## Solo or team
 
 One install, two ways to work. Sentinel starts **solo**: every deploy goes straight through. Inviting a second person turns it into a **team** (Admin, Members shows and switches it).
@@ -97,9 +117,9 @@ Sentinel creates one tunnel for the server and one wildcard DNS record, starts `
 - **The status page has no uptime percentage:** Sentinel does not keep health-check history, so it reports incidents instead.
 - **CVE Gate** finds known vulnerabilities only.
 
-## Setup
+## Setup on the host (without Docker)
 
-Requirements: Node.js 18+, Docker, and a GitHub repository with a webhook. PM2 is recommended in production.
+Use this for canary and blue-green deploys (they need nginx), or if you prefer PM2. Requirements: Node.js 18+, Docker, git, and a GitHub repository. PM2 is recommended in production.
 
 ```bash
 npm install

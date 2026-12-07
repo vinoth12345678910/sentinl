@@ -30,16 +30,18 @@ log_info "Starting clone/pull for $REPO_NAME"
 # Turn git's error into something a person can act on, report it as the deployment's failure reason, and stop.
 # (The GitHub token, when there is one, reaches git through the environment, so it can never appear in this output.)
 clone_fail() {
-    local raw="$1" reason
+    local raw="$1" reason detail
+    # The line that says what went wrong: the first "fatal:"/"error:" line, else the last non-empty one.
+    detail="$(printf '%s\n' "$raw" | grep -m1 -E '^(fatal|error):' || printf '%s\n' "$raw" | grep -v '^$' | tail -1)"
     case "$raw" in
-        *"could not read Username"*|*"Authentication failed"*|*"Repository not found"*|*"terminal prompts disabled"*|*"returned error: 403"*|*"returned error: 401"*)
-            reason="Could not access the repository. If it is private, connect GitHub (Settings) with an account that can read it." ;;
+        *"could not read Username"*|*"Authentication failed"*|*"Repository not found"*|*"terminal prompts disabled"*|*"returned error: 403"*|*"returned error: 401"*|*"Could not read from remote repository"*)
+            reason="Could not access the repository. It may not exist, or it is private: connect GitHub (Settings) with an account that can read it." ;;
         *"Could not resolve host"*|*"Failed to connect"*|*"Connection timed out"*)
             reason="Could not reach GitHub from this server." ;;
         *"couldn't find remote ref"*|*"did not match any file"*|*"Remote branch"*"not found"*|*"pathspec"*)
             reason="That branch was not found in the repository." ;;
         *)
-            reason="Could not get the code: $(printf '%s' "$raw" | grep -v '^$' | tail -1 | cut -c1-160)" ;;
+            reason="Could not get the code: $(printf '%s' "$detail" | cut -c1-160)" ;;
     esac
     log_error "$reason"
     update_state "FAILED_AT_CLONE" "$reason"

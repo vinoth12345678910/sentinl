@@ -147,6 +147,74 @@ t('CLI signup --invite sends the invite the API expects', async () => {
   assert.notStrictEqual(none.status, 0, 'signup without an invite must still be refused');
 });
 
+// `sentinel up` / `build` / `down` against a fake docker: every argument is recorded so it can be checked.
+function fakeDocker() {
+  const bin = path.join(TMP, 'fakebin'); fs.mkdirSync(bin, { recursive: true });
+  const log = path.join(TMP, 'docker.log'); const has = path.join(TMP, 'has-image');
+  fs.rmSync(has, { force: true }); fs.writeFileSync(log, '');
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash
+echo "$*" >> "${log}"
+case "$1" in
+  info) exit 0;;
+  image) [ "$2" = "inspect" ] && { [ -f "${has}" ] && exit 0 || exit 1; };;
+  build|pull) touch "${has}"; exit 0;;
+  run) echo fakecontainerid; exit 0;;
+esac
+exit 0
+`, { mode: 0o755 });
+  return { env: { PATH: `${bin}:${process.env.PATH}` }, lines: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean), has };
+}
+
+t('CLI up: builds the image from the bundled source the first time, starts it with ONE data volume and no secrets on the command line', async () => {
+  const d = fakeDocker();
+  const port = new URL(base).port;
+  const out = await runCli(['up', '--port', port, '--no-signup', '--name', 'sentinel-t'], d.env);
+  assert.strictEqual(out.status, 0, out.stderr + out.stdout);
+  const lines = d.lines();
+  const build = lines.find((l) => l.startsWith('build '));
+  assert(build && /-t sentinel:\d/.test(build), `no build: ${lines.join(' | ')}`);
+  assert(!/--build-arg/.test(build), 'from a checkout the dashboard is built inside the image');
+  const run = lines.find((l) => l.startsWith('run '));
+  assert(/--restart unless-stopped/.test(run) && /-v sentinel-data:\/data/.test(run) && /-v \/var\/run\/docker\.sock:\/var\/run\/docker\.sock/.test(run), run);
+  assert(/--add-host=host\.docker\.internal:host-gateway/.test(run), 'the server must be able to reach the apps it starts');
+  assert(new RegExp(`-p 0\\.0\\.0\\.0:${port}:3000`).test(run), run);
+  assert(!/SENTINEL_API_KEY|WEBHOOK_SECRET|JWT_|PASSWORD/.test(run), 'secrets are generated inside the container, never passed on a command line');
+  assert(lines.indexOf(build) < lines.indexOf(run), 'built before started');
+  assert(out.stdout.includes('ready!') && out.stdout.includes('/sentinel'), out.stdout);
+  assert(out.stdout.includes('sentinel github client-id') && out.stdout.includes('sentinel domain cloudflare'), 'tells what to do next');
+});
+
+t('CLI up: an image that already exists is not rebuilt; --rebuild forces it; --image pulls instead of building; --bind and --volume are honoured', async () => {
+  const d = fakeDocker(); fs.writeFileSync(d.has, '');
+  const port = new URL(base).port;
+  assert.strictEqual((await runCli(['up', '--port', port, '--no-signup', '--bind', '127.0.0.1', '--volume', 'my-data'], d.env)).status, 0);
+  let lines = d.lines();
+  assert(!lines.some((l) => l.startsWith('build ') || l.startsWith('pull ')), 'nothing to build or pull');
+  assert((await runCli(['down'], d.env)).stdout.includes('"my-data" volume'), 'down names the volume that was really used');
+  const run = lines.find((l) => l.startsWith('run '));
+  assert(/-p 127\.0\.0\.1:\d+:3000/.test(run) && /-v my-data:\/data/.test(run), run);
+  const d2 = fakeDocker(); fs.writeFileSync(d2.has, '');
+  await runCli(['up', '--port', port, '--no-signup', '--rebuild'], d2.env);
+  assert(d2.lines().some((l) => l.startsWith('build ')), '--rebuild builds again');
+  const d3 = fakeDocker();
+  await runCli(['up', '--port', port, '--no-signup', '--image', 'ghcr.io/acme/sentinel:1'], d3.env);
+  assert(d3.lines().some((l) => l === 'pull ghcr.io/acme/sentinel:1'), 'an explicit image is pulled');
+  assert(!d3.lines().some((l) => l.startsWith('build ')));
+});
+
+t('CLI up/down: bad names are refused before docker is touched; down says the data is kept', async () => {
+  const d = fakeDocker();
+  const bad = await runCli(['up', '--name', 'a b;c'], d.env);
+  assert.notStrictEqual(bad.status, 0);
+  assert.notStrictEqual((await runCli(['up', '--bind', 'x;y'], d.env)).status, 0);
+  assert.notStrictEqual((await runCli(['up', '--volume', '../x'], d.env)).status, 0);
+  assert(!d.lines().some((l) => l.startsWith('run ')), 'docker run must not have been called');
+  const down = await runCli(['down'], d.env);
+  assert.strictEqual(down.status, 0, down.stderr);
+  assert(down.stdout.includes('data is kept') && down.stdout.includes('sentinel-data'), down.stdout);
+  assert((await runCli(['--version'])).stdout.trim().match(/^\d+\.\d+\.\d+$/));
+});
+
 t('CLI github: status says what is missing, an owner saves the Client ID, and a bad one is refused', async () => {
   const s1 = await runCli(['github']);
   assert.strictEqual(s1.status, 0, s1.stderr);

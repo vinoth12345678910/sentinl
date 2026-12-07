@@ -422,14 +422,16 @@ t('clone_pull.sh turns git failures into reasons a person can act on', async () 
   };
   const priv = await clone('p1', 'https://github.com/acme/private.git');
   assert.strictEqual(priv.rc, 1);
-  assert(/private, connect GitHub/.test(priv.reasons[0] || ''), `got: ${JSON.stringify(priv.reasons)} ${priv.out.slice(-200)}`);
+  assert(/or it is private: connect GitHub/.test(priv.reasons[0] || ''), `got: ${JSON.stringify(priv.reasons)} ${priv.out.slice(-200)}`);
   const withTok = await clone('p2', 'https://github.com/acme/private.git', 'main', githubService.gitAuthEnv('tok-private', `http://127.0.0.1:${port}/acme/private.git`)); // the header is matched against the address git really uses (the test rewrites github.com)
   assert.strictEqual(withTok.rc, 1, 'the fake server cannot serve a clone');
-  assert(!/private, connect GitHub/.test(withTok.reasons[0] || ''), 'with the token it gets past the permission check');
+  assert(!/or it is private: connect GitHub/.test(withTok.reasons[0] || ''), 'with the token it gets past the permission check');
   assert(!withTok.out.includes('tok-private') && !withTok.reasons.join('').includes('tok-private'), 'the token never appears in output or in the reported reason');
   const down = await clone('p3', 'https://github.com/acme/private.git', 'main', { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.http://127.0.0.1:1/.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/' });
   assert(/Could not reach GitHub/.test(down.reasons[0] || ''), JSON.stringify(down.reasons));
   assert(!fs.existsSync(path.join(TMP, 'crepos', 'p1', 'source')), 'a failed clone leaves no half-made folder behind');
+  const gone = await clone('p4', 'https://github.com/acme/private.git', 'main', { GIT_CONFIG_GLOBAL: path.join(TMP, 'gitconfig-missing') });
+  assert(!/and the repository exists/.test(gone.reasons[0] || ''), 'the reason is the fatal line, not the last line of git\'s advice');
 });
 
 (async () => {

@@ -15,7 +15,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const GENERATED_SECRETS = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY'];
+// SENTINEL_API_KEY (the pipeline's key) and GITHUB_WEBHOOK_SECRET are required to start; generating them here means a
+// fresh install (Docker, npm) needs no configuration at all. The operator's own values always win.
+const GENERATED_SECRETS = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'AUDIT_CHAIN_KEY', 'SENTINEL_API_KEY', 'GITHUB_WEBHOOK_SECRET'];
 const SAFE_DEFAULTS = { SAFE_ROLLOUT: '1', AUDIT_CHAIN: '1', GUARD_MODE: 'block' };
 
 function secretsFile(dataPath) { return path.join(dataPath, 'secrets.json'); }

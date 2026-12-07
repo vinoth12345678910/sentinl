@@ -8,6 +8,9 @@ function getDb() {
   const Database = require('better-sqlite3');
   const dbPath = path.join(config.DATA_PATH, 'sentinel.db');
   db = new Database(dbPath);
+  // The database holds password hashes, encrypted secrets and the audit log: readable by its owner only. (SQLite gives
+  // the -wal and -shm files the same permissions.) Not done with a umask: that would also hit every app's source files.
+  try { require('fs').chmodSync(dbPath, 0o600); } catch { /* not ours to change (a read-only volume, another owner) */ }
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   initSchema();
