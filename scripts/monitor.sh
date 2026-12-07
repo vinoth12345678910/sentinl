@@ -17,16 +17,18 @@ CONTAINER_PORT_FILE="$REPO_DIR/container_port.txt"
 
 ACTIVE_CONTAINER_FILE="$REPO_DIR/active_container.txt"
 FAILURE_COUNT_FILE="$MONITOR_DIR/failure_count.txt"
-HEALTHY_STREAK_FILE="$MONITOR_DIR/healthy_streak.txt"
+ROLLBACK_LOG="$MONITOR_DIR/rollback_log.txt"      # epoch seconds of each rollback the monitor made
+CRASH_LOG="$MONITOR_DIR/crash_log.txt"            # epoch seconds of each crash seen in Docker events
+POLL_SECONDS="${MONITOR_POLL_SECONDS:-30}"
+LOOP_CRASHES=3; LOOP_WINDOW=300                   # 3 crashes within 5 minutes = a crash loop (a count since the container was created is NOT a loop)
+MAX_ROLLBACKS=3; ROLLBACK_WINDOW=1800             # at most 3 automatic rollbacks per 30 minutes, then wait: never stop for good
 LAST_EVENT_FILE="$MONITOR_DIR/last_event_nano.txt"
-HEALTHY_POLLS_TO_FORGET=20     # about 10 minutes healthy: earlier rollbacks stop counting against the limit of 3
 ROLLBACK_COUNT_FILE="$MONITOR_DIR/rollback_count.txt"
 
 mkdir -p "$MONITOR_DIR"
 
 [ -f "$FAILURE_COUNT_FILE" ] || echo "0" > "$FAILURE_COUNT_FILE"
 [ -f "$ROLLBACK_COUNT_FILE" ] || echo "0" > "$ROLLBACK_COUNT_FILE"
-[ -f "$HEALTHY_STREAK_FILE" ] || echo "0" > "$HEALTHY_STREAK_FILE"
 
 # Crashes that Docker already recovered from (restart policy) are gone from `docker inspect` a moment later, so they are read
 # from Docker's event stream instead: "die" with a non-zero exit code, or "oom", of THIS container (same id: a container replaced
@@ -77,16 +79,26 @@ report_crash() {
     return 1
 }
 
+# How many lines of a log file of epoch seconds are newer than <window> seconds. Older lines are dropped from the file.
+recent_count() {
+    local file="$1" window="$2" cutoff n
+    [ -f "$file" ] || { echo 0; return; }
+    cutoff=$(( $(date +%s) - window ))
+    awk -v c="$cutoff" '$1 > c' "$file" > "$file.tmp" 2>/dev/null && mv "$file.tmp" "$file"
+    n=$(wc -l < "$file" | tr -d ' ')
+    echo "${n:-0}"
+}
+
 while true
 do
     if [ -f "$REPO_DIR/quarantined.txt" ] || [ ! -f "$ACTIVE_CONTAINER_FILE" ]; then
-        sleep 30
+        sleep "$POLL_SECONDS"
         continue
     fi
 
     ACTIVE_CONTAINER=$(cat "$ACTIVE_CONTAINER_FILE" 2>/dev/null || echo "")
     if [ -z "$ACTIVE_CONTAINER" ] || [[ "$ACTIVE_CONTAINER" == *-candidate ]]; then
-        sleep 30
+        sleep "$POLL_SECONDS"
         continue
     fi
 
@@ -94,48 +106,36 @@ do
     CRASH_EXIT_CODE="null"
     CRASH_OOM="false"
 
-    # Check container state first (OOM, restart loop, or exited) before waiting on 5 HTTP checks.
-    INSPECT=$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Status}} {{.RestartCount}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
+    # 1. Crashes since the last look, from Docker's own events (a container that Docker restarted is healthy again by now,
+    #    and its exit code is gone from `docker inspect`).
+    NEW_CRASHES=$(recovered_crash || true)
+    if [ -n "$NEW_CRASHES" ]; then
+        NOW=$(date +%s)
+        while read -r R_REASON R_CODE; do [ -n "${R_REASON:-}" ] && echo "$NOW" >> "$CRASH_LOG"; done <<< "$NEW_CRASHES"
+    fi
+    RECENT_CRASHES=$(recent_count "$CRASH_LOG" "$LOOP_WINDOW")
+
+    # 2. The container itself: restarting right now, or three crashes in five minutes, or stopped
+    INSPECT=$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Status}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
     if [ -n "$INSPECT" ]; then
-        read -r C_RUNNING C_OOM C_EXIT C_STATUS C_RESTARTS <<< "$INSPECT"
+        read -r C_RUNNING C_OOM C_EXIT C_STATUS <<< "$INSPECT"
         [[ "${C_EXIT:-}" =~ ^[0-9]+$ ]] || C_EXIT="null"
-        [[ "${C_RESTARTS:-}" =~ ^[0-9]+$ ]] || C_RESTARTS="0"
-        if [ "$C_OOM" = "true" ] || [ "$C_EXIT" = "137" ]; then
-            CRASH_REASON="oom"
-            CRASH_EXIT_CODE="$C_EXIT"
-            CRASH_OOM="true"
-        elif [ "$C_STATUS" = "restarting" ] || [ "$C_RESTARTS" -ge 3 ]; then
-            CRASH_REASON="restart_loop"
-            CRASH_EXIT_CODE="$C_EXIT"
+        if [ "$C_STATUS" = "restarting" ] || [ "$RECENT_CRASHES" -ge "$LOOP_CRASHES" ]; then
+            CRASH_REASON="restart_loop"; CRASH_EXIT_CODE="$C_EXIT"
+        elif [ "$C_RUNNING" = "false" ] && { [ "$C_OOM" = "true" ] || [ "$C_EXIT" = "137" ]; }; then
+            CRASH_REASON="oom"; CRASH_EXIT_CODE="$C_EXIT"; CRASH_OOM="true"
         elif [ "$C_RUNNING" = "false" ]; then
-            CRASH_REASON="exit_code"
-            CRASH_EXIT_CODE="$C_EXIT"
+            CRASH_REASON="exit_code"; CRASH_EXIT_CODE="$C_EXIT"
         fi
     fi
 
+    # 3. Health
     if [ -z "$CRASH_REASON" ]; then
         STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 10 "$HEALTH_URL" 2>/dev/null || echo "000")
         FAILURE_COUNT=$(cat "$FAILURE_COUNT_FILE")
         if [ "$STATUS_CODE" = "200" ]; then
             echo "0" > "$FAILURE_COUNT_FILE"
-            STREAK=$(( $(cat "$HEALTHY_STREAK_FILE" 2>/dev/null || echo 0) + 1 ))
-            if [ "$STREAK" -ge "$HEALTHY_POLLS_TO_FORGET" ] && [ "$(cat "$ROLLBACK_COUNT_FILE" 2>/dev/null || echo 0)" != "0" ]; then
-                log_info "Healthy for a while: rollback counter reset"
-                echo "0" > "$ROLLBACK_COUNT_FILE"; STREAK=0
-            fi
-            echo "$STREAK" > "$HEALTHY_STREAK_FILE"
-            # healthy NOW, but did it crash and get restarted by Docker since the last look? Record it (no rollback)
-            if RECOVERED=$(recovered_crash); then
-                N=0
-                while read -r R_REASON R_CODE; do
-                    [ -n "${R_REASON:-}" ] || continue
-                    N=$((N + 1)); [ "$N" -le 10 ] || break
-                    log_warn "Crash since the last check ($R_REASON, exit $R_CODE): Docker restarted the app; recording it"
-                    if [ "$R_REASON" = "oom" ]; then report_crash "oom" "$R_CODE" "true" "true" || true; else report_crash "exit_code" "$R_CODE" "false" "true" || true; fi
-                done <<< "$RECOVERED"
-            fi
         else
-            echo "0" > "$HEALTHY_STREAK_FILE"
             FAILURE_COUNT=$((FAILURE_COUNT + 1))
             echo "$FAILURE_COUNT" > "$FAILURE_COUNT_FILE"
             if [ "$FAILURE_COUNT" -ge 5 ]; then
@@ -145,27 +145,40 @@ do
         fi
     fi
 
-    if [ -n "$CRASH_REASON" ]; then
-        ROLLBACK_COUNT=$(cat "$ROLLBACK_COUNT_FILE")
-        if [ "$ROLLBACK_COUNT" -ge 3 ]; then
-            log_error "Max rollbacks reached ($ROLLBACK_COUNT) — stopping monitor"
-            exit 1
-        fi
+    # 4. Isolated crashes that Docker already recovered from: record each (autopsy + alert), do not roll back
+    if [ -z "$CRASH_REASON" ] && [ -n "$NEW_CRASHES" ]; then
+        N=0
+        while read -r R_REASON R_CODE; do
+            [ -n "${R_REASON:-}" ] || continue
+            N=$((N + 1)); [ "$N" -le 10 ] || break
+            log_warn "Crash since the last check ($R_REASON, exit $R_CODE): Docker restarted the app; recording it"
+            if [ "$R_REASON" = "oom" ]; then report_crash "oom" "$R_CODE" "true" "true" || true; else report_crash "exit_code" "$R_CODE" "false" "true" || true; fi
+        done <<< "$NEW_CRASHES"
+    fi
 
-        ROLLBACK_COUNT=$((ROLLBACK_COUNT + 1))
-        echo "$ROLLBACK_COUNT" > "$ROLLBACK_COUNT_FILE"
+    # 5. Something that needs the running version replaced
+    if [ -n "$CRASH_REASON" ]; then
+        if [ "$(recent_count "$ROLLBACK_LOG" "$ROLLBACK_WINDOW")" -ge "$MAX_ROLLBACKS" ]; then
+            log_error "$MAX_ROLLBACKS automatic rollbacks in the last $((ROLLBACK_WINDOW / 60)) minutes: not rolling back again for now ($CRASH_REASON). Fix the app or roll back by hand."
+            sleep "$POLL_SECONDS"
+            continue
+        fi
+        date +%s >> "$ROLLBACK_LOG"
+        echo "$(( $(cat "$ROLLBACK_COUNT_FILE" 2>/dev/null || echo 0) + 1 ))" > "$ROLLBACK_COUNT_FILE"   # lifetime total, for information
 
         if ! report_crash "$CRASH_REASON" "$CRASH_EXIT_CODE" "$CRASH_OOM"; then
             if [ ! -f "$PREVIOUS_IMAGE_FILE" ]; then
-                log_error "No previous image to rollback to — stopping monitor"
-                exit 1
+                log_error "No previous image to rollback to — waiting"
+                sleep "$POLL_SECONDS"
+                continue
             fi
             HOST_PORT=$(cat "$HOST_PORT_FILE" 2>/dev/null || echo "3000")
             CONTAINER_PORT=$(cat "$CONTAINER_PORT_FILE" 2>/dev/null || echo "3000")
             ./rollback.sh "$REPO_NAME" "monitor-triggered" "$HEALTH_URL" "$HOST_PORT" "$CONTAINER_PORT" || log_error "Rollback triggered by monitor failed"
         fi
         echo "0" > "$FAILURE_COUNT_FILE"
+        : > "$CRASH_LOG"
     fi
 
-    sleep 30
+    sleep "$POLL_SECONDS"
 done
