@@ -104,9 +104,9 @@ do
         continue
     fi
 
-    # A deploy is replacing the container right now: its old container stopping is not a crash. Read (and drop) those events.
+    # A deploy is replacing the container right now: wait. (The old container's "die" events are ignored later by their container
+    # id, which no longer matches; nothing has to be dropped, so a crash of the NEW container is never lost.)
     if [ -f "$REPO_DIR/.deploy.lock" ]; then
-        recovered_crash >/dev/null 2>&1 || true
         sleep "$POLL_SECONDS"
         continue
     fi
@@ -187,9 +187,9 @@ do
         fi
         echo "0" > "$FAILURE_COUNT_FILE"
         : > "$CRASH_LOG"
-        # the rollback replaces the container: give it time to finish, and drop the events of the container it replaced
+        # the rollback replaces the container: give it time to finish. Events of the replaced container are ignored by their id;
+        # crashes of the new one are kept and read at the next look.
         sleep "${ROLLBACK_SETTLE_SECONDS:-45}"
-        recovered_crash >/dev/null 2>&1 || true
         echo "0" > "$FAILURE_COUNT_FILE"
     fi
 
