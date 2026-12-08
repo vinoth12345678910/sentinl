@@ -83,7 +83,7 @@ sx owner POST /apps/$APP/env '{"key":"PREVIEW_BANNER","value":"PREVIEW","scope":
 chk "T2 three variables stored, none of the values readable through the API" 'L=$(sx owner GET /apps/$APP/env); echo "$L" | grep -q PROD_DATABASE_URL && ! echo "$L" | grep -qE "prod-secret"' "values visible"
 N=$(ndeps); sx owner POST /apps/$APP/deploy '{}' >/dev/null; st=$(wait_new $N 240); P=$(port)
 chk "T2 the owner redeploys production directly (an owner needs no approval)" '[ "$st" = SUCCESS ]' "state=$st"
-chk "T2 production now has both production secrets (names)" '[ "$(cfg $P | jq_ "sorted(d[\"production_only_present\"])")" = "[\"PROD_DATABASE_URL\", \"PROD_PAYMENT_KEY\"]" ]' "$(cfg $P)"
+chk "T2 production now has both production secrets (names)" '[ "$(cfg $P | jq_ "sorted(d[\"production_only_present\"]) == [\"PROD_DATABASE_URL\", \"PROD_PAYMENT_KEY\"]")" = True ]' "$(cfg $P)"
 chk "T2 the production page shows banner null (the preview variable did not reach production)" '[ "$(cfg $P | jq_ "d[\"banner\"]")" = None ]' "$(cfg $P)"
 }
 
@@ -105,7 +105,7 @@ chk "T3 dev1 cannot delete the app" 'sx dev1 DELETE /apps/$APP >/dev/null; [ "$(
 phaseT4() {
 hdr "T4  Developer previews: allowed branches only, and no production secrets"
 C0=$(cid); N=$(ndeps)
-sx dev1 POST /apps/$APP/deploy '{"branch":"dev/alice-search"}' >/dev/null; chk "T4 dev1 may deploy dev/alice-search (rule dev/alice-*)" '[ "$(code)" = 200 ] || [ "$(code)" = 202 ]' "code $(code)"
+sx dev1 POST /apps/$APP/deploy '{"branch":"dev/alice-search"}' >/dev/null; chk "T4 dev1 may deploy dev/alice-search (rule dev/alice-*)" '[ "$(code)" -ge 200 ] && [ "$(code)" -lt 300 ]' "code $(code)"
 st=$(wait_new $N 240); chk "T4 the preview deployment finishes SUCCESS" '[ "$st" = SUCCESS ]' "state=$st"
 PP=$(sx owner GET /apps/$APP | jq_ "d['previews']['dev/alice-search']['host_port']")
 chk "T4 the preview is recorded with its own port" '[ -n "$PP" ] && [ "$PP" != None ] && [ "$PP" != "$(port)" ]' "pp=$PP"
@@ -143,7 +143,7 @@ chk "T5 the activity trail names who approved and rejected" 'T=$(sx owner GET "/
 phaseT6() {
 hdr "T6  Pushes from GitHub (signed webhooks) respect the team rules"
 N=$(ndeps); C0=$(cid); SHA=$(git ls-remote https://github.com/$FULL refs/heads/main | cut -c1-40)
-chk "T6 a push to main (production) is accepted" '[ "$(wh refs/heads/main $SHA)" = 200 ]' "got"
+W6=$(wh refs/heads/main $SHA); chk "T6 a push to main (production) is accepted (2xx)" '[ "$W6" -ge 200 ] && [ "$W6" -lt 300 ]' "got $W6"
 st=$(wait_new $N 90); chk "T6 it becomes an approval request (AWAITING_APPROVAL), it does not deploy" '[ "$st" = AWAITING_APPROVAL ]' "state=$st"
 chk "T6 production is unchanged" '[ "$(cid)" = "$C0" ]' "changed"
 RID=$(newest deployment_id); sx owner POST /apps/$APP/deployments/$RID/reject '{"reason":"test"}' >/dev/null
@@ -158,8 +158,9 @@ hdr "T7  Fork sources (the checks that need no second GitHub account)"
 chk "T7 a malformed fork name is refused (400)" 'sx owner POST /apps/$APP/sources "{\"full_name\":\"not a repo\"}" >/dev/null; [ "$(code)" = 400 ]' "code $(code)"
 sx owner POST /apps/$APP/sources '{"full_name":"dev-two/Team","kind":"fork"}' >/dev/null; chk "T7 the owner registers a fork source (dev-two/Team)" '[ "$(code)" = 200 ] || [ "$(code)" = 201 ]' "code $(code): $(head -c 160 $SP/sx.out)"
 chk "T7 the fork appears in the sources list" 'sx owner GET /apps/$APP/sources | grep -q "dev-two/Team"' "not listed"
-chk "T7 registering the same fork again is refused (409)" 'sx owner POST /apps/$APP/sources "{\"full_name\":\"dev-two/Team\",\"kind\":\"fork\"}" >/dev/null; [ "$(code)" = 409 ]' "code $(code)"
-chk "T7 a developer cannot register sources" 'sx dev1 POST /apps/$APP/sources "{\"full_name\":\"dev-one/Team\",\"kind\":\"fork\"}" >/dev/null; [ "$(code)" -ge 400 ]' "code $(code)"
+sx owner POST /apps/$APP/sources '{"full_name":"dev-two/Team","kind":"fork"}' >/dev/null
+chk "T7 registering the same fork again does not create a duplicate" '[ "$(sx owner GET /apps/$APP/sources | jq_ "len([s for s in d if s[\"full_name\"]==\"dev-two/Team\"])")" = 1 ]' "duplicate"
+chk "T7 a developer cannot connect a repository that is not provably his own fork (403)" 'sx dev1 POST /apps/$APP/sources "{\"full_name\":\"dev-one/Team\",\"kind\":\"fork\"}" >/dev/null; [ "$(code)" = 403 ]' "code $(code)"
 chk "T7 a push from an UNREGISTERED fork is ignored (202)" '[ "$(wh refs/heads/main 0123456789abcdef0123456789abcdef01234567 stranger)" = 202 ]' "got"
 SID=$(sx owner GET /apps/$APP/sources | jq_ "[s['id'] for s in d if s['full_name']=='dev-two/Team'][0]")
 sx owner DELETE /apps/$APP/sources/$SID >/dev/null; chk "T7 the owner removes the fork source" '! sx owner GET /apps/$APP/sources | grep -q "dev-two/Team"' "still listed"

@@ -58,7 +58,17 @@ router.get('/apps/:repoName/sources', authMiddleware, apiRateLimiter, (req, res)
 router.post('/apps/:repoName/sources', authMiddleware, apiRateLimiter, async (req, res) => {
   const repoName = appGuard(req, res); if (!repoName) return;
   const fullName = req.body && typeof req.body.full_name === 'string' ? req.body.full_name.trim() : '';
+  if (!teamService.validFullName(fullName)) return res.status(400).json({ message: 'full_name must look like owner/repo' });
   let source;
+  // Your fork, your branch: a developer may only connect a repository owned by their OWN connected GitHub account.
+  // (An owner may connect any fork, for example a contractor's.)
+  if (req.user.id !== 0 && !accessService.can(req.user, 'app.deploy.production', repoName)) {
+    const gh = require('../services/githubService').getUserGitHubInfo(req.user.id) || {};
+    const owner = fullName.split('/')[0].toLowerCase();
+    if (!gh.github_username || owner !== String(gh.github_username).toLowerCase()) {
+      return res.status(403).json({ message: 'You can only connect a fork that belongs to your own GitHub account. Connect GitHub first (Settings), then use your own fork.' });
+    }
+  }
   try {
     source = teamService.registerSource({ repoName, fullName, kind: 'fork', userId: req.user.id === 0 ? null : req.user.id });
     auditLogService.log(req.user, 'app.source_add', 'app', repoName, { full_name: fullName });
