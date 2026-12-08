@@ -285,10 +285,14 @@ t('protection: only owners can relax approval or rename the production branch', 
 t('forks: a member connects their own fork; the same repository cannot belong to two apps', async () => {
   assert.strictEqual(await status('POST', '/apps/web/sources', { as: people.vic, body: { full_name: 'vic/web' } }), 403);
   assert.strictEqual(await status('POST', '/apps/web/sources', { as: people.eve, body: { full_name: 'not a repo' } }), 400);
+  // your fork, your branch: a developer may only connect a repository owned by their OWN connected GitHub account
+  assert.strictEqual(await status('POST', '/apps/web/sources', { as: people.eve, body: { full_name: 'eve/web' } }), 403, 'no GitHub connected: not provably her fork');
+  getDb().prepare("UPDATE users SET github_username = 'eve', github_id = 7 WHERE id = ?").run(people.eve.id);
+  assert.strictEqual(await status('POST', '/apps/web/sources', { as: people.eve, body: { full_name: 'someone-else/web' } }), 403, "somebody else's repository");
   const r = await j(await call('POST', '/apps/web/sources', { as: people.eve, body: { full_name: 'eve/web' } }));
   assert.deepStrictEqual([r.status, r.body.kind, r.body.user_id], [201, 'fork', people.eve.id]);
   appConfigService.createAppConfig('other', 'https://github.com/acme/other.git', people.dave.id);
-  const dup = await status('POST', '/apps/other/sources', { as: people.dave, body: { full_name: 'eve/web' } });
+  const dup = await status('POST', '/apps/other/sources', { as: people.olivia, body: { full_name: 'eve/web' } });
   assert.strictEqual(dup, 409);
   const list = (await j(await call('GET', '/apps/web/sources', { as: people.vic }))).body;
   assert(list.some((s) => s.full_name === 'eve/web' && s.kind === 'fork' && s.added_by === 'eve'));

@@ -209,6 +209,20 @@ t('device flow: pending, then connected: the token is stored encrypted and the s
   assert(!JSON.stringify(getDb().prepare('SELECT * FROM audit_log').all()).includes('tok-olivia'), 'no token in the audit log');
 });
 
+t('a saved token that GitHub has revoked is reported as NOT connected (needs_reconnect), and a valid one is connected', async () => {
+  const { encrypt } = require('../../src/services/encryption');
+  const set = (userId, tok) => getDb().prepare('UPDATE users SET github_id = ?, github_username = ?, github_token_encrypted = ? WHERE id = ?').run(99, 'eve-gh', encrypt(tok), userId);
+  set(people.eve.id, 'tok-revoked'); // not in the mock's list of valid tokens: /user answers 401
+  let s = (await j(await call('GET', '/github/status', { as: people.eve }))).body;
+  assert.deepStrictEqual([s.connected, s.needs_reconnect], [false, true], 'a dead token is not a connection');
+  assert(!JSON.stringify(s).includes('tok-revoked'), 'the token is never returned');
+  set(people.eve.id, 'tok-eve');
+  await githubService.tokenState(people.eve.id, { force: true });
+  s = (await j(await call('GET', '/github/status', { as: people.eve }))).body;
+  assert.deepStrictEqual([s.connected, s.needs_reconnect], [true, false]);
+  getDb().prepare('UPDATE users SET github_id = NULL, github_username = NULL, github_token_encrypted = NULL WHERE id = ?').run(people.eve.id);
+});
+
 t('device flow: slow_down widens the interval; denied and expired end the session', async () => {
   const start = async (u) => (await j(await call('POST', '/github/device/start', { as: u }))).body.session;
   let s = await start(people.dave);

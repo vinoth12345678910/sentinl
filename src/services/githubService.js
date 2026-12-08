@@ -165,6 +165,25 @@ function getUserToken(userId) {
   try { return decrypt(row.github_token_encrypted); } catch { return null; }
 }
 
+const tokenChecks = new Map(); // user id -> { at, state }
+/**
+ * Does GitHub still accept this person's saved token? 'valid' | 'rejected' | 'unknown' (GitHub could not be reached) | 'none'.
+ * Cached for 5 minutes so the status page does not ask GitHub every time.
+ */
+async function tokenState(userId, { force = false } = {}) {
+  const token = getUserToken(userId);
+  if (!token) return 'none';
+  const hit = tokenChecks.get(userId);
+  if (!force && hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.state;
+  let state = 'unknown';
+  try {
+    const r = await fetch(`${apiBase()}/user`, { headers: { authorization: `Bearer ${token}`, 'user-agent': 'sentinel', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(6000) });
+    state = r.status === 401 ? 'rejected' : (r.ok ? 'valid' : 'unknown');
+  } catch { state = 'unknown'; }
+  tokenChecks.set(userId, { at: Date.now(), state });
+  return state;
+}
+
 function getUserGitHubInfo(userId) {
   return getDb().prepare('SELECT github_id, github_username FROM users WHERE id = ?').get(userId) || null;
 }
@@ -206,6 +225,7 @@ function gitAuthEnv(token, repoUrl) {
 }
 
 module.exports = {
+  tokenState,
   GithubError, isConfigured, deviceFlowAvailable, getClientId, getAuthorizationUrl, exchangeCodeForToken,
   startDeviceFlow, pollDeviceFlow, getAuthenticatedUser, listUserRepos, getRepo, findExistingWebhook, registerWebhook,
   storeUserToken, getUserToken, getUserGitHubInfo, clearUserToken, tokenForApp, gitAuthEnv,

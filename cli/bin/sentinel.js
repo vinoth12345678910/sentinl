@@ -493,7 +493,7 @@ async function cmdGithub(pos, flags) {
   if (action === 'status') {
     const s = await api('GET', '/github/status', { flags });
     console.log(`GitHub sign-in set up: ${s.device_flow ? 'yes (device code)' : s.web_flow ? 'yes (redirect)' : 'no  (an owner runs: sentinel github client-id <id>)'}`);
-    console.log(`You are connected:     ${s.connected ? `yes (${s.username})` : 'no  (run: sentinel github login)'}`);
+    console.log(`You are connected:     ${s.connected ? `yes (${s.username})` : s.needs_reconnect ? `NO: GitHub rejected the saved token for ${s.username}. Run: sentinel github login` : 'no  (run: sentinel github login)'}`);
     console.log(`GitHub can reach us:   ${s.webhook_ready ? `yes (${s.public_url})` : 'no  (connect a domain: sentinel domain cloudflare <domain>)'}`);
     return;
   }
