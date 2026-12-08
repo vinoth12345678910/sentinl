@@ -48,6 +48,20 @@ clone_fail() {
     exit 1
 }
 
+
+# A git command that may carry the user's GitHub token (through GIT_CONFIG_*). GitHub rejects an expired or revoked token
+# even for a PUBLIC repository, so when the token is refused the command is tried once more without it: public repositories
+# keep working, private ones fail with the usual "connect GitHub" message.
+git_net() {
+    local out
+    if out=$("$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
+    if [ -n "${GIT_CONFIG_COUNT:-}" ] && printf '%s' "$out" | grep -qiE 'Authentication failed|returned error: 401|Invalid username or password|Bad credentials|could not read Username'; then
+        log_warn "GitHub rejected the saved token: trying without it (a public repository still works). Reconnect GitHub in Settings."
+        if out=$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
+    fi
+    printf '%s\n' "$out"; return 1
+}
+
 PATH_DIR="$REPOS_DIR/$REPO_NAME/${SOURCE_SUBDIR:-source}"
 LOG_DIR="$REPOS_DIR/$REPO_NAME/logs"
 mkdir -p "$LOG_DIR" || { update_state "FAILED_AT_CLONE" "Cannot create log directory"; exit 1; }
@@ -58,7 +72,7 @@ if [ -d "$PATH_DIR" ]; then
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [$DEPLOYMENT_ID] Repository already exists. Pulling latest changes of repo:$REPO_NAME" >> "$LOG_FILE" || true
 
     cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
-    OUT=$(git fetch origin 2>&1) || clone_fail "$OUT"
+    OUT=$(git_net git fetch origin) || clone_fail "$OUT"
     OUT=$(git checkout "$BRANCH" 2>&1) || clone_fail "$OUT"
     OUT=$(git reset --hard "origin/$BRANCH" 2>&1) || clone_fail "$OUT"
     if [ "$HAS_VALID_HASH" = true ]; then
@@ -70,7 +84,7 @@ else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [$DEPLOYMENT_ID] Repository does not exist. Cloning of repo:$REPO_NAME" >> "$LOG_FILE" || true
 
     mkdir -p "$REPOS_DIR/$REPO_NAME" || { update_state "FAILED_AT_CLONE" "Cannot create repo directory"; exit 1; }
-    OUT=$(git clone "$REPO_URL" "$PATH_DIR" 2>&1) || { rm -rf "$PATH_DIR"; clone_fail "$OUT"; }
+    OUT=$(git_net git clone "$REPO_URL" "$PATH_DIR") || { rm -rf "$PATH_DIR"; clone_fail "$OUT"; }
 
     cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
     if [ -n "$BRANCH" ]; then

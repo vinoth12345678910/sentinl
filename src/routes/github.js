@@ -77,15 +77,18 @@ router.get('/auth/github/callback', async (req, res) => {
 
 // ---- status ------------------------------------------------------------------------------------------------------
 
-router.get('/github/status', authMiddleware, apiRateLimiter, (req, res) => {
+router.get('/github/status', authMiddleware, apiRateLimiter, async (req, res) => {
   const info = githubService.getUserGitHubInfo(req.user.id) || {};
+  const token = await githubService.tokenState(req.user.id);
   const url = domainService.publicUrl();
   res.json({
     client_id_set: githubService.deviceFlowAvailable(),
     client_id_from_env: !!process.env.GITHUB_OAUTH_CLIENT_ID,
     device_flow: githubService.deviceFlowAvailable(),
     web_flow: githubService.isConfigured(),
-    connected: !!info.github_username && !!githubService.getUserToken(req.user.id),
+    // 'connected' only while GitHub still accepts the saved token (it can be revoked or expire)
+    connected: !!info.github_username && token !== 'none' && token !== 'rejected',
+    needs_reconnect: token === 'rejected',
     username: info.github_username || null,
     public_url: url,
     // GitHub can only call a webhook on an address it can reach: without one, pushes will not deploy by themselves.
