@@ -19,7 +19,7 @@ chmod +x "$TMP/bin/fakegit"
 run() { env FAKE_LOG="$TMP/calls" "$@" bash -c "log_warn() { echo \"WARN \$1\" >&2; }; . '$TMP/fn.sh'; git_net '$TMP/bin/fakegit' clone u d; echo rc=\$?" 2>&1; }
 : > "$TMP/calls"; OUT=$(run GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=k GIT_CONFIG_VALUE_0=v)
 echo "$OUT" | grep -q "cloned" && echo "$OUT" | grep -q "rc=0" && ok "public repo + dead token: retried without the token and it worked" || bad "no fallback: $OUT"
-echo "$OUT" | grep -q "GitHub rejected the saved token" && ok "and it says so (reconnect GitHub)" || bad "silent: $OUT"
+echo "$OUT" | grep -q "GitHub rejected the saved login" && ok "and it says so (reconnect GitHub)" || bad "silent: $OUT"
 [ "$(wc -l < "$TMP/calls" | tr -d ' ')" = 2 ] && ok "exactly two attempts (with the token, then without)" || bad "attempts: $(cat $TMP/calls)"
 : > "$TMP/calls"; OUT=$(run FAKE_PRIVATE=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=k GIT_CONFIG_VALUE_0=v)
 echo "$OUT" | grep -q "rc=1" && echo "$OUT" | grep -q "could not read Username" && ok "private repo + dead token: still fails, with git's message for the usual 'connect GitHub' hint" || bad "private: $OUT"

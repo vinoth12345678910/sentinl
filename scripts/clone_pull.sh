@@ -56,7 +56,7 @@ git_net() {
     local out
     if out=$("$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
     if [ -n "${GIT_CONFIG_COUNT:-}" ] && printf '%s' "$out" | grep -qiE 'Authentication failed|returned error: 401|Invalid username or password|Bad credentials|could not read Username'; then
-        log_warn "GitHub rejected the saved token: trying without it (a public repository still works). Reconnect GitHub in Settings."
+        log_warn "GitHub rejected the saved login, so trying without it (a public repository still works). Reconnect GitHub in Settings."
         if out=$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
     fi
     printf '%s\n' "$out"; return 1
