@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinel owner view</title>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;max-width:1100px;margin:30px auto;padding:0 16px;color:#111;background:#fafaf7}
+h1{margin:0 0 4px}.sub{color:#666;margin:0 0 18px}h2{margin:26px 0 8px;font-size:17px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}.card{border:2px solid #111;border-radius:12px;padding:10px 12px;background:#fff}
+.card b{display:block;font-size:26px}.card span{color:#666;font-size:13px}
+table{width:100%;border-collapse:collapse;background:#fff;border:2px solid #111;border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid #ddd;font-size:14px}th{background:#111;color:#fff}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.on{background:#0a7d33}.off{background:#999}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.cols{grid-template-columns:1fr}}
+.box{border:2px solid #111;border-radius:12px;padding:10px 12px;background:#fff;max-height:340px;overflow:auto}.box div{padding:3px 0;border-bottom:1px solid #eee}
+.err{color:#b00020}.note{color:#555;font-size:13px}a{color:#c33d00}
+</style></head><body>
+<h1>Your Sentinel, at a glance</h1>
+<p class="sub">Only you can see this page. It lists the servers and accounts that people chose to link to <i>this</i> service, plus who stars and forks your repository on GitHub. Nothing is collected silently from installs.</p>
+<div id="app">loading…</div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago=t=>{if(!t)return 'never';const s=Math.round((Date.now()-t)/1000);return s<90?s+'s ago':s<5400?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' days ago'};
+async function j(p){const r=await fetch(p,{credentials:'same-origin'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.message||r.status),{status:r.status});return d}
+(async()=>{
+ const app=document.getElementById('app');
+ try{
+  const [o,g]=await Promise.all([j('/api/admin/overview'),j('/api/admin/github')]);
+  const t=o.totals;
+  const card=(n,l)=>`<div class="card"><b>${esc(n)}</b><span>${esc(l)}</span></div>`;
+  let h=`<div class="cards">${card(t.servers,'servers linked')}${card(t.online_now,'online now')}${card(t.seen_last_7_days,'seen in 7 days')}${card(t.apps_total,'apps they run')}${card(t.accounts,'accounts')}${g.configured&&!g.error?card(g.stars,'GitHub stars')+card(g.forks,'forks')+card(g.watchers??'-','watching'):''}</div>`;
+  h+='<h2>GitHub</h2>';
+  if(!g.configured)h+=`<p class="note">${esc(g.message)}</p>`;
+  else if(g.error)h+=`<p class="err">Could not read GitHub: ${esc(g.error)}</p>`;
+  else h+=`<div class="cols"><div><b>Stars (${esc(g.stars)})</b><div class="box">${g.stargazers.map(s=>`<div><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.login)}</a> <span class="note">${esc((s.starred_at||'').slice(0,10))}</span></div>`).join('')||'<div class="note">none yet</div>'}</div></div><div><b>Forks (${esc(g.forks)})</b><div class="box">${g.forked_by.map(f=>`<div><a href="${esc(f.url)}" target="_blank" rel="noreferrer">${esc(f.owner)}</a> <span class="note">${esc((f.pushed_at||f.created_at||'').slice(0,10))}</span></div>`).join('')||'<div class="note">none yet</div>'}</div></div></div>`;
+  h+='<h2>Servers that linked to this service</h2>';
+  h+=`<table><tr><th></th><th>Server</th><th>Address</th><th>Account</th><th>Version</th><th>Apps</th><th>Last seen</th></tr>${o.servers.map(s=>`<tr><td><span class="dot ${s.online?'on':'off'}"></span></td><td>${esc(s.name)}</td><td>${esc(s.url)}</td><td>${esc(s.account_email)}</td><td>${esc(s.version||'')}</td><td>${esc(s.apps??'')}</td><td>${esc(ago(s.last_seen))}</td></tr>`).join('')||'<tr><td colspan="7" class="note">No server has linked yet.</td></tr>'}</table>`;
+  h+='<h2>Versions in use</h2><div class="cards">'+Object.entries(o.versions).map(([v,n])=>card(n,'on '+v)).join('')+'</div>';
+  h+='<h2>Accounts</h2>'+`<table><tr><th>Email</th><th>Name</th><th>Created</th><th>Servers</th></tr>${o.accounts.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.name)}</td><td>${esc(ago(a.created_at))}</td><td>${esc(a.servers)}</td></tr>`).join('')||'<tr><td colspan="4" class="note">No accounts yet.</td></tr>'}</table>`;
+  app.innerHTML=h;
+ }catch(e){app.innerHTML=e.status===401?'<p>Please <a href="/">sign in</a> first.</p>':`<p class="err">${esc(e.message)}</p>`}
+})();
+</script></body></html>

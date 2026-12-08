@@ -235,6 +235,17 @@ button. A central account can only sign in to a server after a signed-in local u
 account's email is never used to guess who someone is. The central service never sees passwords, secrets, code or logs, and every
 server keeps working on its own if it is down. `sentinel unlink` removes the link.
 
+
+### Your owner view: who uses and stars your repository
+
+If you run the central account service for your own users, you can open a page that only you can see:
+`sentinel central up --public-url https://account.example.com --admin-email you@example.com --github-repo you/sentinl`
+(set `CP_GITHUB_TOKEN` in your environment first if the repository is private or GitHub's rate limit blocks you; the token is passed
+to the container from your environment, never on the command line). Sign in with that e-mail and press **Owner view**:
+servers that people linked (name, address, version, apps, last seen, online now), accounts, versions in use, and the repository's stars,
+forks and watchers with who they are. It shows only what people chose to give the service by creating an account or linking a server,
+plus public GitHub facts: nothing is collected silently from installs.
+
 ## Desktop app
 
 `desktop/` is an Electron app that keeps a list of your Sentinel servers (this computer only) and opens each in its own isolated

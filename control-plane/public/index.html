@@ -25,7 +25,7 @@ function loginView(){
 async function main(){
   let me;try{me=await api('GET','/api/me')}catch{return loginView()}
   const code=params.get('code')||'';
-  $('#app').innerHTML=`<p>Signed in as <b>${esc(me.account.email)}</b> <button class="ghost" id="out">Sign out</button></p>
+  $('#app').innerHTML=`<p>Signed in as <b>${esc(me.account.email)}</b> <button class="ghost" id="out">Sign out</button>${me.is_admin?' <a href="/admin.html"><button>Owner view</button></a>':''}</p>
   <div class="card"><h3>Link a server</h3><p>Run <code>sentinel link</code> on your server, then enter the code it shows.</p>
   <input id="c" placeholder="XXXX-XXXX" value="${esc(code)}"><button id="pv">Check code</button><div id="pvr"></div></div>
   <h3>Your servers</h3><div id="list"></div>`;

@@ -443,6 +443,11 @@ async function cmdCentral(pos, flags) {
     '-e', 'CP_PORT=4100', '-e', 'CP_DATA=/data/control-plane'];
   if (flags['public-url']) args.push('-e', `CP_PUBLIC_URL=${flags['public-url']}`);
   if (flags['no-signup']) args.push('-e', 'CP_OPEN_SIGNUP=0');
+  // the owner view (who linked a server, who stars or forks the repository): only the e-mail you name can open it
+  if (flags['admin-email']) args.push('-e', `CP_ADMIN_EMAILS=${flags['admin-email']}`);
+  if (flags['github-repo']) args.push('-e', `CP_GITHUB_REPO=${flags['github-repo']}`);
+  // a read-only GitHub token (needed for a private repository or to avoid GitHub's rate limit): taken from YOUR environment, never from the command line
+  if (process.env.CP_GITHUB_TOKEN) args.push('-e', 'CP_GITHUB_TOKEN');
   args.push(image, 'node', 'control-plane/server.js');
   const run = docker(args);
   if (run.status !== 0) die((run.stderr || run.stdout || 'docker run failed').trim());
@@ -661,7 +666,7 @@ Usage:
   sentinel up [--port 3000] [--bind 127.0.0.1] [--volume name] [--public-url https://..] [--http-port 80] [--no-signup]
                                                        Start Sentinel in Docker (builds the image the first time)
   sentinel link [--central https://..] [--name n] [--url https://..]   Link this server to your Sentinel account (status: sentinel link status)
-  sentinel central up|down [--port 4100] [--public-url https://..] [--no-signup]   Run the central account service (same image)
+  sentinel central up|down [--port 4100] [--public-url https://..] [--no-signup] [--admin-email you@x.com] [--github-repo owner/name]   Run the central account service (same image)
   sentinel desktop [--where]                           Where the desktop app is and how to start it
   sentinel unlink                                      Remove that link
   sentinel build [--rebuild]                           Build the Docker image from the source in this package

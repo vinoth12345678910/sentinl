@@ -24,7 +24,7 @@ const app = require('../../src/app');
 
 const tests = [];
 const t = (name, fn) => tests.push([name, fn]);
-let cp; let cpServer; let cpBase; let server; let base; let owner; let dev;
+let ghMock; const ghCalls = []; let cp; let cpServer; let cpBase; let server; let base; let owner; let dev;
 
 const addUser = (username, role) => {
   const info = getDb().prepare("INSERT INTO users (username, email, password_hash, api_key, role) VALUES (?, ?, 'x', ?, ?)").run(username, `${username}@example.test`, authService.generateApiKey(), role);
@@ -59,7 +59,18 @@ async function browserLeg(startUrl, { account, stateCookie, tamper } = {}) {
 }
 
 t('set up: a control plane, a Sentinel server, an owner and a developer', async () => {
-  cp = createApp({ dataDir: path.join(TMP, 'cp') });
+  // a mock GitHub for the owner view
+  await new Promise((r) => { ghMock = require('http').createServer((req, res) => {
+    const u = new URL(req.url, 'http://x'); const send = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    ghCalls.push(u.pathname);
+    if (u.pathname === '/repos/me/sentinl') return send(200, { stargazers_count: 2, forks_count: 1, subscribers_count: 1, open_issues_count: 3 });
+    if (u.pathname === '/repos/me/sentinl/stargazers') return send(200, [{ starred_at: '2026-12-01T10:00:00Z', user: { login: 'star-one', html_url: 'https://github.com/star-one' } }, { starred_at: '2026-12-05T10:00:00Z', user: { login: 'star-two', html_url: 'https://github.com/star-two' } }]);
+    if (u.pathname === '/repos/me/sentinl/forks') return send(200, [{ owner: { login: 'forker' }, html_url: 'https://github.com/forker/sentinl', created_at: '2026-12-02T00:00:00Z', pushed_at: '2026-12-06T00:00:00Z' }]);
+    if (u.pathname === '/repos/me/limited') return send(403, { message: 'API rate limit exceeded' });
+    return send(404, { message: 'mock: ' + u.pathname });
+  }).listen(0, '127.0.0.1', r); });
+  process.env.GITHUB_API_BASE = `http://127.0.0.1:${ghMock.address().port}`;
+  cp = createApp({ dataDir: path.join(TMP, 'cp'), adminEmails: ['olivia@example.test'], githubRepo: 'me/sentinl' });
   await new Promise((r) => { cpServer = cp.listen(0, '127.0.0.1', r); });
   cpBase = `http://127.0.0.1:${cpServer.address().port}`;
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
@@ -170,6 +181,59 @@ t('disconnect, then unlink: the connection and every connected account go, local
   assert.strictEqual((await (await plane('GET', '/api/instances', { cookie: olivia.cookie })).json()).instances.length, 0, 'the control plane forgot it too');
   assert.strictEqual(getDb().prepare('SELECT COUNT(*) AS n FROM central_users').get().n, 0);
   assert.strictEqual((await sentinel('GET', '/health')).status, 200);
+});
+
+t('owner view: only the configured owner can open it; it counts linked servers and accounts, and shows GitHub stars and forks', async () => {
+  // set up: olivia links a server again (it was unlinked above), so there is something to count
+  const start = await (await sentinel('POST', '/central/link/start', { as: owner, body: { central: cpBase, url: base, name: 'prod-9' } })).json();
+  assert.strictEqual((await plane('POST', '/api/link/approve', { cookie: olivia.cookie, body: { user_code: start.user_code } })).status, 200);
+  assert.strictEqual((await (await sentinel('POST', '/central/link/poll', { as: owner })).json()).state, 'linked');
+  await central.heartbeat();
+  assert.strictEqual((await plane('GET', '/api/admin/overview')).status, 401, 'not signed in');
+  assert.strictEqual((await plane('GET', '/api/admin/overview', { cookie: eve.cookie })).status, 403, 'a normal account cannot see the owner view');
+  assert.strictEqual((await plane('GET', '/api/admin/github', { cookie: eve.cookie })).status, 403);
+  assert.strictEqual((await (await plane('GET', '/api/me', { cookie: eve.cookie })).json()).is_admin, false);
+  assert.strictEqual((await (await plane('GET', '/api/me', { cookie: olivia.cookie })).json()).is_admin, true);
+  const o = await (await plane('GET', '/api/admin/overview', { cookie: olivia.cookie })).json();
+  assert.deepStrictEqual([o.totals.accounts, o.totals.servers, o.totals.online_now], [2, 1, 1]);
+  assert.strictEqual(o.servers[0].name, 'prod-9'); assert.strictEqual(o.servers[0].account_email, 'olivia@example.test');
+  assert(o.versions && Object.values(o.versions).reduce((a, b) => a + b, 0) === 1);
+  assert(!JSON.stringify(o).includes('secret_hash') && !JSON.stringify(o).includes('password'), 'no secrets in the owner view');
+  const g = await (await plane('GET', '/api/admin/github', { cookie: olivia.cookie })).json();
+  assert.deepStrictEqual([g.configured, g.stars, g.forks], [true, 2, 1]);
+  assert.deepStrictEqual(g.stargazers.map((x) => x.login), ['star-two', 'star-one'], 'newest star first');
+  assert.strictEqual(g.forked_by[0].owner, 'forker');
+  const n = ghCalls.length; await plane('GET', '/api/admin/github', { cookie: olivia.cookie });
+  assert.strictEqual(ghCalls.length, n, 'cached: GitHub is not asked again within 10 minutes');
+});
+
+t('owner view: without a configured repository it says so, and a GitHub failure does not break the page', async () => {
+  const cp2 = createApp({ dataDir: path.join(TMP, 'cp2'), adminEmails: ['a@example.test'] });
+  let srv2; await new Promise((r) => { srv2 = cp2.listen(0, '127.0.0.1', r); });
+  const b2 = `http://127.0.0.1:${srv2.address().port}`;
+  const su = await fetch(`${b2}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@example.test', name: 'a', password: 'correct-horse-battery' }) });
+  const ck = cookieOf(su, 'cp_session');
+  const g = await (await fetch(`${b2}/api/admin/github`, { headers: { Cookie: ck } })).json();
+  assert.strictEqual(g.configured, false);
+  srv2.close(); cp2.close();
+  const prevBase = process.env.GITHUB_API_BASE; process.env.GITHUB_API_BASE = 'http://127.0.0.1:1';
+  const cp3 = createApp({ dataDir: path.join(TMP, 'cp3'), adminEmails: ['b@example.test'], githubRepo: 'me/none' });
+  let srv3; await new Promise((r) => { srv3 = cp3.listen(0, '127.0.0.1', r); });
+  const b3 = `http://127.0.0.1:${srv3.address().port}`;
+  const su3 = await fetch(`${b3}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'b@example.test', name: 'b', password: 'correct-horse-battery' }) });
+  const g3 = await (await fetch(`${b3}/api/admin/github`, { headers: { Cookie: cookieOf(su3, 'cp_session') } })).json();
+  assert.strictEqual(g3.configured, true); assert(g3.error, 'the failure is reported, not thrown');
+  process.env.GITHUB_API_BASE = prevBase; srv3.close(); cp3.close();
+  // 403 (rate limit / no access) and 404 (private repository): the message tells the owner what to do
+  for (const [repoName, expect] of [['me/limited', /CP_GITHUB_TOKEN/], ['me/hidden', /private or misspelled/]]) {
+    const cp4 = createApp({ dataDir: path.join(TMP, 'cp-' + repoName.replace('/', '-')), adminEmails: ['c@example.test'], githubRepo: repoName });
+    let srv4; await new Promise((r) => { srv4 = cp4.listen(0, '127.0.0.1', r); });
+    const b4 = `http://127.0.0.1:${srv4.address().port}`;
+    const su4 = await fetch(`${b4}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'c@example.test', name: 'c', password: 'correct-horse-battery' }) });
+    const g5 = await (await fetch(`${b4}/api/admin/github`, { headers: { Cookie: cookieOf(su4, 'cp_session') } })).json();
+    assert(expect.test(g5.error || ''), `${repoName}: ${g5.error}`);
+    srv4.close(); cp4.close();
+  }
 });
 
 t('control plane: wrong password, short password, duplicate email, no session, bearer token for apps', async () => {

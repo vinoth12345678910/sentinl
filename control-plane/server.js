@@ -80,7 +80,13 @@ function userCode() {
   return `${pick()}-${pick()}`;
 }
 
-function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data'), publicUrl = process.env.CP_PUBLIC_URL || '', openSignup = process.env.CP_OPEN_SIGNUP !== '0' } = {}) {
+const listFromEnv = (v) => String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+
+function createApp({
+  dataDir = process.env.CP_DATA || path.join(__dirname, 'data'), publicUrl = process.env.CP_PUBLIC_URL || '', openSignup = process.env.CP_OPEN_SIGNUP !== '0',
+  adminEmails = listFromEnv(process.env.CP_ADMIN_EMAILS),            // who may open the owner view (the person who runs this service)
+  githubRepo = process.env.CP_GITHUB_REPO || '', githubToken = process.env.CP_GITHUB_TOKEN || '',   // the repository whose stars and forks the owner view shows
+} = {}) {
   const db = openDb(dataDir);
   const keys = loadKeys(dataDir);
   const app = express();
@@ -145,7 +151,7 @@ function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data
   app.get('/api/me', (req, res) => {
     const s = sessionOf(req);
     if (!s) return res.status(401).json({ message: 'Not signed in' });
-    return res.json({ account: { id: s.id, email: s.email, name: s.name }, open_signup: openSignup });
+    return res.json({ account: { id: s.id, email: s.email, name: s.name }, open_signup: openSignup, is_admin: isAdmin(s) });
   });
 
   // ---- linking a server ---------------------------------------------------------------------------------------
@@ -244,6 +250,70 @@ function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data
     // The server remembers which purpose (login or connect) it started for this state and only accepts that token.
     const q = new URLSearchParams({ state: String(state), token: make('login'), link_token: make('link') });
     return res.redirect(`${redirect}?${q}`);
+  });
+
+  // ---- the owner view -----------------------------------------------------------------------------------------------
+  // Only the person who runs this service (CP_ADMIN_EMAILS) can open it. It shows what people chose to give this service
+  // (an account, a server they linked) and public GitHub facts. Nothing is collected silently from installs.
+  const isAdmin = (s) => !!s && adminEmails.includes(String(s.email).toLowerCase());
+  const needAdmin = (req, res, next) => {
+    const s = sessionOf(req);
+    if (!s) return res.status(401).json({ message: 'Sign in first' });
+    if (!isAdmin(s)) return res.status(403).json({ message: 'Only the owner of this service can see this' });
+    req.account = s; return next();
+  };
+
+  app.get('/api/admin/overview', needAdmin, (req, res) => {
+    const t = now();
+    const accounts = db.prepare('SELECT a.id, a.email, a.name, a.created_at, (SELECT COUNT(*) FROM instances i WHERE i.account_id = a.id) AS servers FROM accounts a ORDER BY a.created_at DESC').all();
+    const instances = db.prepare('SELECT i.*, a.email AS account_email FROM instances i JOIN accounts a ON a.id = i.account_id ORDER BY i.created_at DESC').all().map((i) => ({
+      id: i.id, name: i.name, url: i.url, account_email: i.account_email, version: i.version, apps: i.apps, created_at: i.created_at,
+      last_seen: i.last_seen, online: !!(i.last_seen && t - i.last_seen < ONLINE_MS),
+    }));
+    const versions = {};
+    for (const i of instances) { const v = i.version || 'unknown'; versions[v] = (versions[v] || 0) + 1; }
+    res.json({
+      totals: {
+        accounts: accounts.length, servers: instances.length, online_now: instances.filter((i) => i.online).length,
+        seen_last_7_days: instances.filter((i) => i.last_seen && t - i.last_seen < 7 * 86400000).length,
+        apps_total: instances.reduce((n, i) => n + (Number.isInteger(i.apps) ? i.apps : 0), 0),
+      },
+      versions, servers: instances,
+      accounts: accounts.map((a) => ({ email: a.email, name: a.name, created_at: a.created_at, servers: a.servers })),
+    });
+  });
+
+  let ghCache = null;
+  app.get('/api/admin/github', needAdmin, async (req, res) => {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(githubRepo)) return res.json({ configured: false, message: 'Set CP_GITHUB_REPO=owner/name to see who stars and forks the repository' });
+    if (ghCache && now() - ghCache.at < 10 * 60 * 1000 && !req.query.refresh) return res.json(ghCache.data);
+    const base = (process.env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+    const get = async (p, accept) => {
+      const r = await fetch(`${base}${p}`, { headers: { accept: accept || 'application/vnd.github+json', 'user-agent': 'sentinel-control-plane', ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}) }, signal: AbortSignal.timeout(15000) });
+      if (r.status === 403 || r.status === 429) throw new Error('GitHub refused the request (rate limit reached without a token, or no access). Give this service a read-only GitHub token: CP_GITHUB_TOKEN.');
+      if (r.status === 404) throw new Error(`GitHub cannot find ${githubRepo}: it is private or misspelled. For a private repository give this service a read-only GitHub token: CP_GITHUB_TOKEN.`);
+      if (!r.ok) throw new Error(`GitHub answered ${r.status} for ${p}`);
+      return r.json();
+    };
+    try {
+      const repo = await get(`/repos/${githubRepo}`);
+      const stars = []; const forks = [];
+      for (let page = 1; page <= 5; page++) {                      // up to 500 of each: enough to see who they are
+        const s = await get(`/repos/${githubRepo}/stargazers?per_page=100&page=${page}`, 'application/vnd.github.star+json');
+        stars.push(...s.map((x) => ({ login: x.user && x.user.login, url: x.user && x.user.html_url, starred_at: x.starred_at })));
+        if (s.length < 100) break;
+      }
+      for (let page = 1; page <= 5; page++) {
+        const f = await get(`/repos/${githubRepo}/forks?per_page=100&page=${page}`);
+        forks.push(...f.map((x) => ({ owner: x.owner && x.owner.login, url: x.html_url, created_at: x.created_at, pushed_at: x.pushed_at })));
+        if (f.length < 100) break;
+      }
+      const data = { configured: true, repo: githubRepo, stars: repo.stargazers_count, forks: repo.forks_count, watchers: repo.subscribers_count, open_issues: repo.open_issues_count, stargazers: stars.reverse(), forked_by: forks, fetched_at: new Date().toISOString() };
+      ghCache = { at: now(), data };
+      return res.json(data);
+    } catch (err) {
+      return res.json({ configured: true, repo: githubRepo, error: err.message });
+    }
   });
 
   app.use(express.static(path.join(__dirname, 'public')));
