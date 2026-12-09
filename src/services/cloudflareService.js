@@ -116,6 +116,9 @@ async function ensureWildcardDns(token, cfg, base) {
 async function connect({ token, baseDomain }) {
   const base = settingsService.cleanDomain(baseDomain);
   if (!base) throw new CloudflareError('INVALID', 'Enter your domain like mycompany.com');
+  if (process.env.BASE_DOMAIN && settingsService.cleanDomain(process.env.BASE_DOMAIN) !== base) {
+    throw new CloudflareError('CONFLICT', 'BASE_DOMAIN is set in the server environment; change it there');
+  }
   if (!token || typeof token !== 'string' || token.length < 20 || /\s/.test(token)) throw new CloudflareError('INVALID', 'That does not look like a Cloudflare API token');
 
   const verified = await cf('GET', '/user/tokens/verify', { token });

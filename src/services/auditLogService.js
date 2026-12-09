@@ -44,13 +44,15 @@ function log(user, action, resourceType, resourceId, details, opts) {
       username: user ? user.username : 'system',
       action,
       resource_type: resourceType || null,
-      resource_id: resourceId ? String(resourceId) : null,
+      resource_id: resourceId !== undefined && resourceId !== null ? String(resourceId) : null,
       details: details ? JSON.stringify(details) : null,
       ip_address: requestIp(opts),
     };
     if (process.env.AUDIT_CHAIN === '1') {
       try { insertChained(db, entry); return; } catch (err) {
-        console.error(`audit chain skipped: ${err.message}`);
+        console.error(`audit chain error: ${err.message}`);
+        const hasChain = db.prepare('SELECT 1 FROM audit_log WHERE hash IS NOT NULL LIMIT 1').get();
+        if (hasChain) return;
       }
     }
     insertPlain(db, entry);
@@ -67,14 +69,19 @@ function list(options) {
   if (action) { sql += ' AND action = ?'; params.push(action); }
   if (resourceType) { sql += ' AND resource_type = ?'; params.push(resourceType); }
 
+  const rawLimit = Number.isFinite(Number(limit)) ? parseInt(limit, 10) : 100;
+  const rawOffset = Number.isFinite(Number(offset)) ? parseInt(offset, 10) : 0;
   sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
-  params.push(limit || 100, offset || 0);
+  params.push(Math.min(Math.max(rawLimit, 1), 500), Math.max(rawOffset, 0));
 
   const rows = db.prepare(sql).all(...params);
-  return rows.map(r => ({
-    ...r,
-    details: r.details ? JSON.parse(r.details) : null,
-  }));
+  return rows.map(r => {
+    let parsed = null;
+    if (r.details) {
+      try { parsed = JSON.parse(r.details); } catch { parsed = { raw: r.details }; }
+    }
+    return { ...r, details: parsed };
+  });
 }
 
 function getStats() {

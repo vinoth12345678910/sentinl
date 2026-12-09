@@ -5,7 +5,7 @@ const authService = require('../services/authService');
 const auditLogService = require('../services/auditLogService');
 const inviteService = require('../services/inviteService');
 const accessService = require('../services/accessService');
-const { apiRateLimiter } = require('../middleware/rateLimiter');
+const { apiRateLimiter, loginRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
@@ -17,17 +17,18 @@ router.get('/auth/signup-status', apiRateLimiter, (req, res) => {
 
 router.post('/auth/register', apiRateLimiter, async (req, res) => {
   try {
-    const { username, email, password } = req.body;
-    if (!username || !email || !password) {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { username, email, password } = body;
+    if (typeof username !== 'string' || typeof email !== 'string' || typeof password !== 'string' || !username.trim() || !email.trim() || !password) {
       return res.status(400).json({ message: 'username, email, and password are required' });
     }
-    if (password.length < 8) {
-      return res.status(400).json({ message: 'Password must be at least 8 characters' });
+    if (password.length < 8 || password.length > 256) {
+      return res.status(400).json({ message: 'Password must be between 8 and 256 characters' });
     }
 
     const db = getDb();
     // Sign-up rule: the first user is the Owner; everyone else needs a valid invite link (or OPEN_SIGNUP=1).
-    const signup = inviteService.signupDecision(req.body.invite);
+    const signup = inviteService.signupDecision(body.invite);
     if (!signup.allowed) return res.status(403).json({ message: signup.message });
 
     const existing = db.prepare('SELECT id FROM users WHERE username = ? OR email = ?').get(username, email);
@@ -37,13 +38,21 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
     const apiKey = authService.generateApiKey();
+    const apiKeyHash = authService.hashToken(apiKey);
     let result;
     try {
       // Create the user and use up the invite together, so one invite can never create two users.
+      // Re-check first-user bootstrap inside the transaction to prevent concurrent uninvited owner races.
       result = db.transaction(() => {
+        if (!signup.invite && signup.role === 'owner' && process.env.OPEN_SIGNUP !== '1') {
+          const count = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+          if (count > 0) {
+            throw new inviteService.InviteError('Sign-up is by invitation. Ask your organization owner for an invite link.');
+          }
+        }
         const r = db.prepare(
           'INSERT INTO users (username, email, password_hash, api_key, role) VALUES (?, ?, ?, ?, ?)'
-        ).run(username, email, passwordHash, apiKey, signup.role);
+        ).run(username, email, passwordHash, apiKeyHash, signup.role);
         if (signup.invite) inviteService.consumeInvite(db, signup.invite, r.lastInsertRowid);
         return r;
       })();
@@ -77,10 +86,11 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
   }
 });
 
-router.post('/auth/login', apiRateLimiter, async (req, res) => {
+router.post('/auth/login', apiRateLimiter, loginRateLimiter, async (req, res) => {
   try {
-    const { username, password } = req.body;
-    if (!username || !password) {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { username, password } = body;
+    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
       return res.status(400).json({ message: 'username and password are required' });
     }
 
@@ -111,7 +121,6 @@ router.post('/auth/login', apiRateLimiter, async (req, res) => {
 
     res.json({
       accessToken,
-      apiKey: row.api_key,
       user: { id: row.id, username: row.username, email: row.email, role: accessService.normalizeRole(row.role) },
     });
   } catch (err) {

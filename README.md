@@ -2,7 +2,7 @@
 
 **Sentinel** is a small, self-hosted deployment platform for one server. Paste a GitHub link and it clones, builds the app in Docker, gives it a live URL, streams logs, watches it, and rolls it back when it breaks. It is built for students and small teams who want a platform's safety net without a per-seat bill or a Kubernetes cluster.
 
-- **Small on purpose:** about 8,000 lines of Node.js and shell, 10 npm dependencies, and about 41 MB of memory when idle (measured on a Mac; Docker and your apps are the real cost).
+- **Small on purpose:** about 13,000 lines of Node.js and shell, 10 npm dependencies, and about 41 MB of memory when idle (measured on a Mac; Docker and your apps are the real cost).
 - **No database server, no queue, no cluster.** State is one SQLite file plus plain JSON/text files. Express serves the API and the built dashboard.
 - **Single server.** There is no multi-node mode and no autoscaling.
 
@@ -32,7 +32,7 @@ GitHub push (main)
 
 ### Safety add-ons
 
-The first three are on by default (set the variable yourself to opt out). A crash inside a check never fails your deploy; only a real finding does, in `block` mode.
+`GUARD_MODE=block`, `GUARD_ENV_DRIFT=1`, `SAFE_ROLLOUT=1`, and `AUDIT_CHAIN=1` are on by default (set the variable yourself to opt out); `GUARD_CVE=1` and `CHAOS_DRILL=1` are opt-in. A crash inside a check never fails your deploy; only a real finding does, in `block` mode.
 
 | Switch | Add-on |
 |---|---|
@@ -147,12 +147,12 @@ Main settings (see `.env.example` for every switch):
 | `ORG_NAME` | `My Organization` | Name of the organization (can be renamed in Admin → Members) |
 | `OPEN_SIGNUP` | off | `1` lets anyone sign up as a Viewer. Default: the first user is the Owner and everyone else needs an invite |
 
-Behind nginx, the dashboard is served under `/sentinel` and nginx strips that prefix (see `nginx.conf`). In development (`NODE_ENV` not `production`) the server strips it itself.
+Behind nginx or standalone (Docker, Cloudflare Tunnel, development), the dashboard is served under `/sentinel` and the server strips that prefix itself (`src/app.js`).
 
 ## Using it
 
 1. Open the dashboard, sign in, and import a GitHub repository.
-2. Open the app. The tabs are: Overview, Deployments, **Versions**, **Live logs**, **Autopsies**, **Pre-flight**, **Alerts**, **Security** (quarantine and chaos drill), Environment, Domains and Settings.
+2. Open the app. The tabs are: **Overview**, **Deployments**, **Logs**, **Pre-flight**, and **Settings** (Environment, Domains, Alerts, Security/Quarantine, Canary, Team access).
 3. In **Alerts**, paste a Slack or Discord webhook URL and press "Send test alert".
 4. Admins: **Admin → Audit** shows the audit log and, with `AUDIT_CHAIN=1`, a "Log intact / Tampered" check.
 

@@ -23,10 +23,34 @@ function loadConfig() {
 }
 
 function saveConfig(patch) {
-  const next = Object.assign(loadConfig(), patch);
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  const prev = loadConfig();
+  const next = Object.assign({}, prev, patch);
+  if (patch.url && prev.url && prev.url.replace(/\/+$/, '') !== String(patch.url).replace(/\/+$/, '') && patch.token === undefined) {
+    const targetSess = (prev.sessions && prev.sessions[String(patch.url).replace(/\/+$/, '')]) || {};
+    next.token = targetSess.token || null;
+    next.refreshToken = targetSess.refreshToken || null;
+    next.username = targetSess.username || null;
+  }
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+  try { fs.chmodSync(CONFIG_FILE, 0o600); } catch {}
   return next;
+}
+
+function getSession(cfg, url) {
+  if (cfg.url && cfg.url.replace(/\/+$/, '') === url && (cfg.token !== undefined || cfg.refreshToken !== undefined)) {
+    return { token: cfg.token, refreshToken: cfg.refreshToken, username: cfg.username };
+  }
+  const sessions = cfg.sessions && typeof cfg.sessions === 'object' ? cfg.sessions : {};
+  return sessions[url] || {};
+}
+
+function saveSession(url, patch) {
+  const cfg = loadConfig();
+  const sessions = cfg.sessions && typeof cfg.sessions === 'object' ? { ...cfg.sessions } : {};
+  const merged = Object.assign({}, getSession(cfg, url), patch);
+  sessions[url] = merged;
+  return saveConfig({ url, token: merged.token ?? null, refreshToken: merged.refreshToken ?? null, username: merged.username ?? null, sessions });
 }
 
 function parseArgs(argv) {
@@ -62,7 +86,7 @@ function ask(question, hidden = false) {
       const orig = rl._writeToOutput;
       rl._writeToOutput = (s) => { if (s.includes(question) || s === '\r\n' || s === '\n') orig.call(rl, s); };
     }
-    rl.question(question, (ans) => { rl.close(); if (hidden) process.stdout.write('\n'); resolve(ans.trim()); });
+    rl.question(question, (ans) => { rl.close(); if (hidden) process.stdout.write('\n'); resolve(hidden ? ans : ans.trim()); });
   });
 }
 
@@ -83,31 +107,33 @@ function refreshTokenFrom(headers) {
 }
 
 async function renewSession(flags) {
-  const cfg = loadConfig();
-  if (!cfg.refreshToken) return false;
+  const url = serverUrl(flags);
+  const sess = getSession(loadConfig(), url);
+  if (!sess.refreshToken) return false;
   try {
-    const res = await fetch(`${serverUrl(flags)}/auth/refresh`, { method: 'POST', headers: { Cookie: `refreshToken=${cfg.refreshToken}` } });
+    const res = await fetch(`${url}/auth/refresh`, { method: 'POST', headers: { Cookie: `refreshToken=${sess.refreshToken}` } });
     if (!res.ok) return false;
     const data = await res.json().catch(() => null);
     if (!data || !data.accessToken) return false;
     // The server rotates the refresh token on every use: keep the new one.
-    saveConfig({ token: data.accessToken, refreshToken: refreshTokenFrom(res.headers) || cfg.refreshToken });
+    saveSession(url, { token: data.accessToken, refreshToken: refreshTokenFrom(res.headers) || sess.refreshToken });
     return true;
   } catch { return false; }
 }
 
 async function api(method, endpoint, { body, flags = {}, auth = true, capture, retried = false } = {}) {
-  const cfg = loadConfig();
+  const url = serverUrl(flags);
+  const sess = getSession(loadConfig(), url);
   const headers = {};
   let usingToken = false;
   if (auth) {
     const key = process.env.SENTINEL_API_KEY || flags['api-key'];
     if (key) headers['x-api-key'] = key;
-    else if (cfg.token) { headers.Authorization = `Bearer ${cfg.token}`; usingToken = true; }
+    else if (sess.token) { headers.Authorization = `Bearer ${sess.token}`; usingToken = true; }
     else throw new Error('Not logged in. Run `sentinel login` or `sentinel signup` first.');
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${serverUrl(flags)}${endpoint}`, {
+  const res = await fetch(`${url}${endpoint}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -256,25 +282,25 @@ async function cmdStatus(flags) {
   } catch {}
   console.log(`Server:    ${url} (${health})`);
   console.log(`Dashboard: ${url}/sentinel`);
-  console.log(`User:      ${cfg.username || '(not logged in)'}`);
+  console.log(`User:      ${getSession(cfg, url).username || '(not logged in)'}`);
 }
 
 // ---- Auth commands ------------------------------------------------------------
 
 async function cmdLogin(pos, flags) {
-  const url = (pos[0] || flags.url || loadConfig().url || DEFAULT_URL).replace(/\/+$/, '');
+  const url = (pos[0] || flags.url || process.env.SENTINEL_URL || loadConfig().url || DEFAULT_URL).replace(/\/+$/, '');
   const username = flags.username || await ask('Username: ');
   const password = flags.password || await ask('Password: ', true);
   const capture = {};
   const res = await api('POST', '/auth/login', { body: { username, password }, flags: { ...flags, url }, auth: false, capture });
   const token = res.accessToken || res.token;
   if (!token) die('Server did not return an access token');
-  saveConfig({ url, token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
+  saveSession(url, { token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
   console.log(`Logged in as ${res.user?.username || username} (${res.user?.role || 'member'}) at ${url}`);
 }
 
 async function cmdSignup(pos, flags) {
-  const url = (pos[0] || flags.url || loadConfig().url || DEFAULT_URL).replace(/\/+$/, '');
+  const url = (pos[0] || flags.url || process.env.SENTINEL_URL || loadConfig().url || DEFAULT_URL).replace(/\/+$/, '');
   const username = flags.username || await ask('Username: ');
   const email = flags.email || await ask('Email: ');
   const password = flags.password || await ask('Password (8+ chars): ', true);
@@ -283,19 +309,23 @@ async function cmdSignup(pos, flags) {
   const capture = {};
   const res = await api('POST', '/auth/register', { body, flags: { ...flags, url }, auth: false, capture });
   const token = res.accessToken || res.token;
-  if (token) saveConfig({ url, token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
+  if (token) saveSession(url, { token, refreshToken: capture.refreshToken || null, username: res.user?.username || username });
   console.log(`Signed up as ${res.user?.username || username} (${res.user?.role || 'owner'}) at ${url}`);
 }
 
 // ---- App & Deploy commands ----------------------------------------------------
 
 function parseRepoTarget(target, customName) {
-  if (/^https?:\/\/github\.com\//i.test(target)) {
-    const clean = target.replace(/\/+$/, '').replace(/\.git$/i, '');
-    const parts = clean.split('/');
-    const derived = parts[parts.length - 1];
-    return { isUrl: true, repoUrl: `${clean}.git`, repoName: customName || derived };
-  }
+  try {
+    const u = new URL(target);
+    if ((u.protocol === 'https:' || u.protocol === 'http:') && /^(?:www\.)?github\.com$/i.test(u.hostname)) {
+      const segs = u.pathname.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(Boolean);
+      if (segs.length >= 2) {
+        const clean = `https://github.com/${segs[0]}/${segs[1]}`;
+        return { isUrl: true, repoUrl: `${clean}.git`, repoName: customName || segs[1] };
+      }
+    }
+  } catch { /* not a URL */ }
   return { isUrl: false, repoUrl: null, repoName: customName || target };
 }
 
@@ -358,7 +388,7 @@ async function cmdDeploy(pos, flags) {
   console.log(`Deployment: ${deploymentId}`);
   let seenLines = 0;
   let finalDep = null;
-  const terminal = new Set(['SUCCESS', 'FAILED', 'FAILED_AT_CLONE', 'FAILED_AT_PREFLIGHT', 'FAILED_AT_BUILD', 'FAILED_AT_DEPLOY', 'FAILED_AT_VERIFY', 'FAILED_AT_SPAWN', 'ROLLED_BACK']);
+  const terminal = new Set(['SUCCESS', 'FAILED', 'FAILED_AT_CLONE', 'FAILED_AT_PREFLIGHT', 'FAILED_AT_BUILD', 'FAILED_AT_DEPLOY', 'FAILED_AT_VERIFY', 'FAILED_AT_SPAWN', 'FAILED_AT_CANARY', 'ROLLED_BACK', 'REJECTED', 'AWAITING_APPROVAL', 'CANCELLED']);
 
   if (!flags['no-wait'] && deploymentId) {
     for (let i = 0; i < 300; i++) {
@@ -367,9 +397,14 @@ async function cmdDeploy(pos, flags) {
         for (const l of logRes.logs.slice(seenLines)) console.log(`  ${l}`);
         seenLines = logRes.logs.length;
       }
-      finalDep = await api('GET', `/deployments/${encodeURIComponent(deploymentId)}`, { flags });
+      try {
+        finalDep = await api('GET', `/deployments/${encodeURIComponent(deploymentId)}`, { flags });
+      } catch (e) {
+        if (e.status === 429) { await sleep(5000); continue; }
+        throw e;
+      }
       if (terminal.has(finalDep.state)) break;
-      await sleep(1500);
+      await sleep(2500);
     }
     const sha = finalDep?.commit_hash ? ` (${finalDep.commit_hash.slice(0, 7)})` : '';
     console.log(`\nState: ${finalDep?.state || 'UNKNOWN'}${sha}`);
@@ -476,7 +511,7 @@ async function cmdLink(pos, flags) {
     await api('DELETE', '/central', { flags });
     return console.log('Unlinked. Local logins are unchanged.');
   }
-  const f = await api('POST', '/central/link/start', { body: { central: flags.central, name: flags.name, url: flags.url }, flags });
+  const f = await api('POST', '/central/link/start', { body: { central: flags.central, name: flags.name, url: flags['public-url'] }, flags });
   console.log(`\nOpen ${f.verification_url}\nand confirm the code:\n\n    ${f.user_code}\n\nWaiting for approval...`);
   const until = Date.now() + f.expires_in * 1000;
   while (Date.now() < until) {
@@ -584,13 +619,22 @@ async function cmdLogs(pos, flags) {
   for (const line of r.logs || []) console.log(line);
   if (!flags.follow) return;
 
-  const cfg = loadConfig();
-  const headers = {};
-  const key = process.env.SENTINEL_API_KEY || flags['api-key'];
-  if (key) headers['x-api-key'] = key;
-  else if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+  const url = serverUrl(flags);
+  const streamHeaders = () => {
+    const h = {};
+    const key = process.env.SENTINEL_API_KEY || flags['api-key'];
+    if (key) h['x-api-key'] = key;
+    else {
+      const sess = getSession(loadConfig(), url);
+      if (sess.token) h.Authorization = `Bearer ${sess.token}`;
+    }
+    return h;
+  };
 
-  const res = await fetch(`${serverUrl(flags)}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0`, { headers });
+  let res = await fetch(`${url}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0`, { headers: streamHeaders() });
+  if (res.status === 401 && await renewSession(flags)) {
+    res = await fetch(`${url}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0`, { headers: streamHeaders() });
+  }
   if (!res.ok || !res.body) die(`Log stream failed (HTTP ${res.status})`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

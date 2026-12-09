@@ -192,7 +192,7 @@ function crashText(autopsy) {
   if (tip && tip.title) lines.push(`Likely cause: ${clean(tip.title)}.`);
   lines.push(`Autopsy: ${baseUrl()}/dashboard/apps/${encodeURIComponent(autopsy.repo_name)}/autopsy?id=${encodeURIComponent(autopsy.id)}`);
   // The link rolls back to the last good version, which is the one Sentinel restored (or tried to).
-  const link = rollbackLink(autopsy.repo_name, autopsy.rolled_back_to || autopsy.deployment_id);
+  const link = autopsy.rolled_back_to ? rollbackLink(autopsy.repo_name, autopsy.rolled_back_to) : null;
   if (link) lines.push(`One-click rollback (24h): ${link}`);
   return lines.join('\n');
 }

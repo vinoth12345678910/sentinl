@@ -99,7 +99,8 @@ function targetFor(repo) {
   const cfg = appConfigService.getAppConfig(repo);
   if (!cfg) throw new TunnelError('NO_TARGET', 'App not found');
   if (cfg.domain && /^[a-z0-9.-]{1,253}$/i.test(cfg.domain)) {
-    return { url: `http://127.0.0.1:${Number(process.env.NGINX_HTTP_PORT) || 80}`, host: cfg.domain, via: 'nginx' };
+    const nginxPort = Number(process.env.NGINX_HTTP_PORT) || (process.env.INTERNAL_NGINX === '1' ? Number(process.env.NGINX_LISTEN_PORT) || 8080 : 80);
+    return { url: `http://127.0.0.1:${nginxPort}`, host: cfg.domain, via: 'nginx' };
   }
   const port = Number(cfg.host_port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -204,6 +205,11 @@ function onExit(repo, entry, code) {
 
 async function bringUp(repo, state, user) {
   const r = await launch(repo, state);
+  const cur = readState(repo);
+  if (!procs.has(repo) || (cur && cur.enabled === false)) {
+    kill(repo);
+    return cur || { ...state, enabled: false, status: 'stopped' };
+  }
   const now = new Date();
   if (!r.ok) {
     kill(repo);

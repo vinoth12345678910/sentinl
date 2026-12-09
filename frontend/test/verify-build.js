@@ -80,7 +80,7 @@ assert(cssLinks[0].includes('/sentinel/tailwind.css'), 'Landing page: CSS link p
 
 // 5. Import page (GitHub repo picker — dynamic content renders client-side)
 var importPage = read('dashboard/import.html')
-assert(importPage.includes('Import App'), 'Import page: title is "Import App"')
+assert(importPage.includes('Import from GitHub'), 'Import page: title is "Import from GitHub"')
 assert(importPage.includes('sidebar'), 'Import page: has dashboard sidebar')
 
 // Find and check the import JS chunk for API references
@@ -91,12 +91,11 @@ assert(importChunkContent.includes('getGithubRepos'), 'Import JS bundle: referen
 assert(importChunkContent.includes('importGithubRepo'), 'Import JS bundle: references importGithubRepo API call')
 assert(importChunkContent.includes('/dashboard/create'), 'Import JS bundle: has link to manual setup wizard')
 
-// 6. Create page (manual wizard — pre-rendered form fields)
+// 6. Create page (manual setup — pre-rendered form fields)
 var createPage = read('dashboard/create.html')
-assert(createPage.includes('Create New App'), 'Create page: contains "Create New App" heading')
-assert(createPage.includes('GitHub Repository URL'), 'Create page: has GitHub repo URL field')
-assert(createPage.includes('Create App'), 'Create page: Layout title is "Create App"')
-assert(createPage.includes('Next: Environment'), 'Create page: has step-2 navigation button')
+assert(createPage.includes('New app'), 'Create page: contains "New app" heading')
+assert(createPage.includes('GitHub repository URL'), 'Create page: has GitHub repo URL field')
+assert(createPage.includes('Manual setup'), 'Create page: has "Manual setup" label')
 
 // 7. Login page
 var login = read('login.html')
@@ -114,12 +113,12 @@ assert(!loginCss.some(function(l) { return l.includes('globals.css') }), 'Login 
 // 9. Dashboard page
 var dash = read('dashboard.html')
 assert(dash.includes('sidebar'), 'Dashboard page: has sidebar')
-assert(dash.includes('app-layout'), 'Dashboard page: has app-layout')
+assert(dash.includes('data-slot="sidebar-wrapper"'), 'Dashboard page: has sidebar-wrapper')
 assert(dash.includes('Dashboard'), 'Dashboard page: contains "Dashboard" heading')
 
 var dashCss = dash.match(/<link[^>]*rel="stylesheet"[^>]*>/g) || []
-var hasDashGlobals = dashCss.some(function(l) { return l.includes('/sentinel/styles/globals.css') })
-assert(hasDashGlobals, 'Dashboard page: loads globals.css with /sentinel prefix')
+var hasDashCss = dashCss.some(function(l) { return l.includes('/sentinel/tailwind.css') || l.includes('/_next/static/css/') })
+assert(hasDashCss, 'Dashboard page: loads stylesheet with /sentinel prefix')
 
 // 10. Asset URLs — all prefixed with /sentinel
 var allPages = landing + login + dash + importPage + createPage

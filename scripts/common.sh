@@ -47,6 +47,12 @@ build_run_opts() {
     --tmpfs /var/cache/nginx:uid=1000,gid=1000,size=32M
     --tmpfs /var/run:uid=1000,gid=1000,size=16M
     --tmpfs /tmp:uid=1000,gid=1000,size=64M)
+  if [ "${APP_READ_ONLY:-0}" = "1" ]; then
+    RUN_OPTS+=(--read-only)
+  fi
+  if [ -n "${APP_SECCOMP_PROFILE:-}" ] && [ -f "$APP_SECCOMP_PROFILE" ]; then
+    RUN_OPTS+=(--security-opt="seccomp=$APP_SECCOMP_PROFILE")
+  fi
   if [ -n "$env_file" ] && [ -f "$env_file" ] && [ -r "$env_file" ]; then
     RUN_OPTS+=(--env-file "$env_file")
   fi

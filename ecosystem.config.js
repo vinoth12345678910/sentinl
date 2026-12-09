@@ -12,6 +12,7 @@ module.exports = {
       cwd: __dirname,
       env: {
         NODE_ENV: 'production',
+        ENABLE_MONITORS: '0',
       },
       error_file: './logs/sentinel-error.log',
       out_file: './logs/sentinel-out.log',
@@ -30,6 +31,7 @@ module.exports = {
       cwd: __dirname,
       env: {
         NODE_ENV: 'production',
+        ENABLE_MONITORS: '0',
       },
       error_file: './logs/monitors-error.log',
       out_file: './logs/monitors-out.log',

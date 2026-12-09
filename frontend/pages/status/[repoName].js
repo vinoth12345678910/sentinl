@@ -15,7 +15,7 @@ const DEPLOY = { succeeded: 'Deployed', failed: 'Failed', rolled_back: 'Rolled b
 
 export default function PublicStatusPage() {
   const router = useRouter()
-  const repo = router.isReady ? decodeURIComponent(router.query.repoName || '') : ''
+  const repo = router.isReady ? (typeof router.query.repoName === 'string' ? router.query.repoName : '') : ''
   const [data, setData] = useState(null)
   const [state, setState] = useState('loading')
 

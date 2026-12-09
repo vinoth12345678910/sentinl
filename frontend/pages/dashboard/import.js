@@ -23,7 +23,7 @@ const FIELDS = [
   { id: 'health_path', label: 'Health check path', placeholder: '/health' },
 ]
 const DEFAULTS = { branch: 'main', port: '3000', health_path: '/health' }
-const FINAL = ['SUCCESS', 'FAILED', 'CANCELLED']
+const isFinalState = (s) => Boolean(s) && (['SUCCESS', 'ROLLED_BACK', 'REJECTED', 'AWAITING_APPROVAL', 'CANCELLED'].includes(s) || s.startsWith('FAILED'))
 
 export default function ImportPage() {
   useGuard()
@@ -40,19 +40,19 @@ export default function ImportPage() {
   useEffect(() => {
     api.getGithubRepos()
       .then(d => setRepos(Array.isArray(d) ? d : []))
-      .catch(e => { if (e.status === 401) setNotConnected(true); else setError(e.message || 'Could not list repositories'); setRepos([]) })
+      .catch(e => { if (e.status === 412 || e.status === 401) setNotConnected(true); else setError(e.message || 'Could not list repositories'); setRepos([]) })
   }, [])
 
   // Follow the first deployment until it finishes.
   useEffect(() => {
-    if (!deploying?.id || FINAL.includes(deploying.status)) return undefined
+    if (!deploying?.id || isFinalState(deploying.status)) return undefined
     const t = setInterval(async () => {
       try {
         const d = await api.getDeployment(deploying.id)
         if (!d) return
         setDeploying(x => {
-          const status = d.status || x.status
-          const log = FINAL.includes(status) && !FINAL.includes(x.status) ? [...x.log, `Deployment ${status}${d.failure_reason ? `: ${d.failure_reason}` : ''}`] : x.log
+          const status = d.state || d.status || x.status
+          const log = isFinalState(status) && !isFinalState(x.status) ? [...x.log, `Deployment ${status}${d.failure_reason ? `: ${d.failure_reason}` : ''}`] : x.log
           return { ...x, status, log }
         })
       } catch { /* keep polling */ }
@@ -102,7 +102,7 @@ export default function ImportPage() {
           </CardHeader>
           <CardContent className="grid gap-4">
             <LogBox lines={deploying.log} />
-            {FINAL.includes(deploying.status) && (
+            {isFinalState(deploying.status) && (
               <div><Button onClick={() => router.push(appHref(deploying.repo.name))}>Open app <ArrowRight /></Button></div>
             )}
           </CardContent>
@@ -110,7 +110,7 @@ export default function ImportPage() {
       ) : notConnected ? (
         <Card>
           <Empty icon={Github} title="Connect GitHub first"
-            action={<Button asChild><a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`}><Github /> Connect GitHub</a></Button>}>
+            action={<Button asChild><Link href="/dashboard/settings"><Github /> Connect GitHub</Link></Button>}>
             Sentinel needs access to your repositories to import them. Or use <Link href="/dashboard/create" className="font-medium text-primary hover:underline">manual setup</Link>.
           </Empty>
         </Card>

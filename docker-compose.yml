@@ -11,8 +11,10 @@ services:
     image: sentinel:latest
     container_name: sentinel
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: "1.0"
     ports:
-      - "3000:3000"          # use "127.0.0.1:3000:3000" once your domain is connected
+      - "3000:3000"          # use "127.0.0.1:3000:3000" when behind a reverse proxy or Cloudflare Tunnel
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - sentinel-data:/data

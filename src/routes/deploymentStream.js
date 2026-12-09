@@ -91,6 +91,8 @@ router.get('/deployments/:id/logs/stream', authSSE, (req, res) => {
 
   clients.set(clientId, { res, id, positions });
 
+  const secretValues = require('../services/runtimeLogService').getAppSecretValues(repoName);
+
   function checkFiles() {
     const client = clients.get(clientId);
     if (!client) return;
@@ -99,7 +101,7 @@ router.get('/deployments/:id/logs/stream', authSSE, (req, res) => {
       client.positions[filePath] = newPos;
       for (const line of lines) {
         if (line.includes(id)) {
-          client.res.write(`data: ${JSON.stringify({ line: redactLine(line) })}\n\n`);
+          client.res.write(`data: ${JSON.stringify({ line: redactLine(line, secretValues) })}\n\n`);
         }
       }
     }

@@ -103,6 +103,7 @@ router.delete('/members/:id', authMiddleware, apiRateLimiter, (req, res) => {
     db.prepare('UPDATE app_configs SET user_id = ? WHERE user_id = ?').run(heir, id);
     db.prepare('UPDATE projects SET user_id = ? WHERE user_id = ?').run(heir, id);
     db.prepare('DELETE FROM app_access WHERE user_id = ?').run(id);
+    db.prepare("DELETE FROM app_sources WHERE user_id = ? AND kind = 'fork'").run(id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
   })();
   authService.revokeAllUserTokens(id);
@@ -196,6 +197,12 @@ router.put('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
         ? (rules[uid] ? JSON.stringify(rules[uid]) : null)
         : (existingRules[uid] || null);
       add.run(repoName, uid, req.user.id === 0 ? null : req.user.id, json);
+    }
+    const forkOwners = db.prepare("SELECT id, user_id FROM app_sources WHERE repo_name = ? AND kind = 'fork' AND user_id IS NOT NULL").all(repoName);
+    for (const f of forkOwners) {
+      if (!accessService.hasAppAccessById(f.user_id, repoName)) {
+        db.prepare('DELETE FROM app_sources WHERE id = ?').run(f.id);
+      }
     }
   })();
   auditLogService.log(req.user, 'app.access_set', 'app', repoName, { user_ids: wanted, branches: rules });

@@ -150,7 +150,7 @@ router.post('/github/device/poll', authMiddleware, apiRateLimiter, async (req, r
 router.get('/github/repos', authMiddleware, apiRateLimiter, async (req, res) => {
   try {
     const token = githubService.getUserToken(req.user.id);
-    if (!token) return res.status(401).json({ message: 'GitHub not connected. Connect it in Settings.' });
+    if (!token) return res.status(412).json({ code: 'GITHUB_NOT_CONNECTED', message: 'GitHub not connected. Connect it in Settings.' });
     const repos = await githubService.listUserRepos(token);
     const registered = new Set(appConfigService.getAllAppConfigs().map((a) => a.repo_name.toLowerCase()));
     res.json(repos.filter((r) => !r.archived).map((r) => ({
@@ -237,7 +237,8 @@ router.post('/apps/import', authMiddleware, apiRateLimiter, async (req, res) => 
 
     // The app, its repository as the upstream source, and its variables.
     const db = getDb();
-    appConfigService.createAppConfig(repo_name, repo_url, req.user.id);
+    const ownerId = req.user.id === 0 ? null : req.user.id;
+    appConfigService.createAppConfig(repo_name, repo_url, ownerId);
     const overrides = {};
     if (port !== undefined) overrides.container_port = port;
     if (health_path !== undefined) overrides.health_path = health_path;
@@ -269,11 +270,11 @@ router.post('/apps/import', authMiddleware, apiRateLimiter, async (req, res) => 
         deployment = approvalService.requestProduction({ repoName: repo_name, branch: defaultBranch, commitHash: 'initial-import', requestedBy: req.user.username || 'api', repoUrl: repo_url });
         pendingApproval = true;
       } else if (decision.action === 'deploy') {
+        const hostPort = await allocatePort(repo_name);
+        if (decision.production) appConfigService.updateAppConfig(repo_name, { host_port: hostPort });
         deployment = createDeployment({ repo_name, branch: defaultBranch, commit_hash: 'initial-import', pusher: req.user.username || 'api', timestamp: Date.now().toString() });
         deploymentService.create(deployment);
         try { writeEnvFiles(repo_name); } catch (e) { logger.log(repo_name, 'WARN', deployment.deployment_id, `Failed to write env files: ${e.message}`); }
-        const hostPort = await allocatePort(repo_name);
-        if (decision.production) appConfigService.updateAppConfig(repo_name, { host_port: hostPort });
         pipelineService.trigger(repo_name, deployment.deployment_id, repo_url, 'initial-import', hostPort,
           appConfig.container_port || 3000, appConfig.health_path || '/health', defaultBranch,
           { envKind: teamService.envKind({ production: decision.production, fork: false }), gitUserId: req.user.id });

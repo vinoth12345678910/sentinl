@@ -153,6 +153,22 @@ function quarantine(repoName, { reason, user } = {}) {
   step('restart_policy_off', () => docker(['update', '--restart=no', container]));
   step('pause', () => docker(['pause', container]));
   for (const n of networks) step(`network_disconnect:${n}`, () => docker(['network', 'disconnect', n, container]));
+  // Also contain any active canary or preview containers for this app so no traffic or compute escapes quarantine.
+  try {
+    const extra = docker(['ps', '-q', '--filter', `name=^/${repoName}-`]).split(/\r?\n/).filter(Boolean);
+    for (const cid of extra) {
+      try {
+        const cname = docker(['inspect', '-f', '{{.Name}}', cid]).replace(/^\//, '').trim();
+        if (cname && (cname === `${repoName}-canary` || cname.startsWith(`${repoName}-pv-`))) {
+          step(`pause:${cname}`, () => docker(['pause', cname]));
+          const cInfo = JSON.parse(docker(['inspect', cname]))[0] || {};
+          for (const n of Object.keys((cInfo.NetworkSettings && cInfo.NetworkSettings.Networks) || {}).filter((x) => DOCKER_NAME.test(x))) {
+            step(`network_disconnect:${cname}:${n}`, () => docker(['network', 'disconnect', n, cname]));
+          }
+        }
+      } catch { /* best effort */ }
+    }
+  } catch { /* no extra containers */ }
   const contained = steps.some((s) => s.ok && (s.step === 'pause' || s.step.startsWith('network_disconnect')));
 
   writeMarker(repoName, { ...marker, evidence_files: evidence.files, evidence_errors: evidence.errors, steps, contained });
@@ -191,7 +207,9 @@ function release(repoName, { user } = {}) {
   step('restart_policy_restore', () => docker(['update', `--restart=${policy}`, container]));
   step('restart', () => docker(['restart', container]));
 
-  const released = steps.find((s) => s.step === 'restart').ok;
+  const restartOk = steps.find((s) => s.step === 'restart').ok;
+  const netsOk = steps.filter((s) => s.step.startsWith('network_connect:')).every((s) => s.ok);
+  const released = restartOk && netsOk;
   if (released) fs.rmSync(path.join(repoDir(repoName), MARKER), { force: true });
   auditLogService.log(user, 'app.quarantine_release', 'app', repoName, { released });
   return { released, steps };
@@ -222,4 +240,19 @@ function evidencePath(repoName) {
   return full;
 }
 
-module.exports = { QuarantineError, quarantine, release, getStatus, saveEvidence, evidencePath };
+function reapplyAll() {
+  if (!fs.existsSync(config.REPOS_BASE_PATH)) return;
+  for (const entry of fs.readdirSync(config.REPOS_BASE_PATH, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !validateRepoName(entry.name)) continue;
+    const marker = readMarker(entry.name);
+    if (!marker) continue;
+    const container = DOCKER_NAME.test(marker.container || '') ? marker.container : activeContainer(entry.name);
+    try { docker(['update', '--restart=no', container]); } catch { /* ignore */ }
+    try { docker(['pause', container]); } catch { /* ignore */ }
+    for (const n of (marker.networks || []).filter((x) => DOCKER_NAME.test(x))) {
+      try { docker(['network', 'disconnect', n, container]); } catch { /* ignore */ }
+    }
+  }
+}
+
+module.exports = { QuarantineError, quarantine, release, getStatus, saveEvidence, evidencePath, reapplyAll };

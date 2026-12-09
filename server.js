@@ -46,9 +46,58 @@ process.on('unhandledRejection', (reason) => {
 });
 
 let server;
+let monitorChild = null;
+let shuttingDown = false;
+
+function startMonitors() {
+  if (process.env.ENABLE_MONITORS === '0' || process.env.NODE_ENV === 'test') return;
+  const fs = require('fs');
+  const path = require('path');
+  const { spawn } = require('child_process');
+  const script = path.join(config.SCRIPTS_PATH, 'start-monitors.sh');
+  if (!fs.existsSync(script)) return;
+  const bashBin = process.platform === 'win32' ? (process.env.BASH_BIN || 'bash') : 'bash';
+  const env = {
+    ...process.env,
+    REPOS_DIR: config.REPOS_BASE_PATH,
+    DATA_PATH: config.DATA_PATH,
+    SCRIPTS_PATH: config.SCRIPTS_PATH,
+    BACKEND_URL: config.BACKEND_URL,
+    SENTINEL_API_KEY: config.SENTINEL_API_KEY,
+  };
+  try {
+    monitorChild = spawn(bashBin, ['./start-monitors.sh'], {
+      cwd: config.SCRIPTS_PATH,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    console.warn(`Background monitor not started: ${err.message}`);
+    return;
+  }
+  monitorChild.stdout.on('data', (d) => {
+    for (const line of String(d).split(/\r?\n/).filter(Boolean)) console.log(`[monitor] ${line}`);
+  });
+  monitorChild.stderr.on('data', (d) => {
+    for (const line of String(d).split(/\r?\n/).filter(Boolean)) console.warn(`[monitor] ${line}`);
+  });
+  monitorChild.on('error', (err) => {
+    console.warn(`Background monitor error: ${err.message}`);
+    monitorChild = null;
+  });
+  monitorChild.on('exit', (code) => {
+    monitorChild = null;
+    if (!shuttingDown && code !== 0) {
+      setTimeout(startMonitors, 5000).unref();
+    }
+  });
+  monitorChild.unref();
+}
 
 function shutdown(signal) {
+  shuttingDown = true;
   console.log(`Received ${signal}, shutting down gracefully...`);
+  if (monitorChild) { try { monitorChild.kill('SIGTERM'); } catch {} monitorChild = null; }
   try { require('./src/services/tunnelService').stopAllForShutdown(); } catch { /* none running */ }
   try { require('./src/services/nodeTunnel').stop(); } catch { /* not running */ }
   try { require('./src/services/centralService').stopHeartbeat(); } catch { /* not running */ }
@@ -98,11 +147,17 @@ seedAdmin().then(() => {
   try { require('./src/services/centralService').startHeartbeat(); } catch { /* not linked */ }
   require('./src/services/nodeLogService').startCollector();
 
+  // Re-apply quarantine containment on boot in case the host or Docker daemon restarted.
+  try { require('./src/services/quarantineService').reapplyAll(); } catch { /* docker unavailable */ }
+
+  startMonitors();
+
   server = app.listen(config.PORT, (err) => {
     if (err) {
       console.error(`FATAL: Failed to start server on port ${config.PORT} - ${err.message}`);
       process.exit(1);
     }
     console.log(`Sentinel backend running on port ${config.PORT}`);
+    if (process.send) process.send('ready');
   });
 });

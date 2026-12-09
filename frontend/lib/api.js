@@ -3,16 +3,11 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
 class ApiClient {
   constructor() {
     this.token = null
-    if (typeof window !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('sentinel_token')
-        if (stored) this.token = stored
-      } catch (e) {}
-    }
+    this._refreshPromise = null
   }
 
-  setToken(token) { this.token = token; try { localStorage.setItem('sentinel_token', token) } catch (e) {} }
-  clearToken() { this.token = null; try { localStorage.removeItem('sentinel_token') } catch (e) {} }
+  setToken(token) { this.token = token }
+  clearToken() { this.token = null }
 
   getHeaders() {
     const h = { 'Content-Type': 'application/json' }
@@ -128,11 +123,16 @@ class ApiClient {
   removeSource(name, id) { return this.delete(`/apps/${encodeURIComponent(name)}/sources/${encodeURIComponent(id)}`) }
 
   async refreshToken() {
-    try {
-      const data = await this.post('/auth/refresh')
-      if (data?.accessToken) { this.setToken(data.accessToken); return true }
-      return false
-    } catch (e) { return false }
+    if (this._refreshPromise) return this._refreshPromise
+    this._refreshPromise = (async () => {
+      try {
+        const data = await this.post('/auth/refresh')
+        if (data?.accessToken) { this.setToken(data.accessToken); return true }
+        return false
+      } catch (e) { return false }
+      finally { this._refreshPromise = null }
+    })()
+    return this._refreshPromise
   }
 
   logout() { return this.post('/auth/logout') }
@@ -147,7 +147,6 @@ class ApiClient {
   listCustomDomains(name) { return this.get(`/apps/${encodeURIComponent(name)}/custom-domains`) }
   addCustomDomain(name, domain) { return this.post(`/apps/${encodeURIComponent(name)}/custom-domains/${encodeURIComponent(domain)}`) }
   removeCustomDomain(name, domain) { return this.delete(`/apps/${encodeURIComponent(name)}/custom-domains/${encodeURIComponent(domain)}`) }
-  listPreviews(name) { return this.get(`/apps/${encodeURIComponent(name)}/previews`) }
   enablePreview(name, branch) { return this.put(`/apps/${encodeURIComponent(name)}/previews/${encodeURIComponent(branch)}`) }
   disablePreview(name, branch) { return this.delete(`/apps/${encodeURIComponent(name)}/previews/${encodeURIComponent(branch)}`) }
   listAppDeployments(name) { return this.get(`/apps/${encodeURIComponent(name)}/deployments`) }
@@ -163,22 +162,14 @@ class ApiClient {
   getProject(id) { return this.get(`/projects/${encodeURIComponent(id)}`) }
   createProject(data) { return this.post('/projects', data) }
   getHealth() { return this.get('/health') }
-  getSettings() { return this.get('/settings') }
-  updateSettings(data) { return this.patch('/settings', data) }
   listTeams() { return this.get('/teams') }
   getTeam(id) { return this.get(`/teams/${encodeURIComponent(id)}`) }
   createTeam(data) { return this.post('/teams', data) }
   addTeamMember(teamId, data) { return this.post(`/teams/${encodeURIComponent(teamId)}/members`, data) }
   removeTeamMember(teamId, userId) { return this.delete(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`) }
-  listTeamProjects(teamId) { return this.get(`/teams/${encodeURIComponent(teamId)}/projects`) }
   addTeamProject(teamId, data) { return this.post(`/teams/${encodeURIComponent(teamId)}/projects`, data) }
   removeTeamProject(teamId, projId) { return this.delete(`/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projId)}`) }
-  getMonitoring() { return this.get('/monitoring') }
   getServerMetrics() { return this.get('/monitoring/health') }
-  getAlerts() { return this.get('/monitoring/alerts') }
-  createAlert(data) { return this.post('/monitoring/alerts', data) }
-  updateAlert(id, data) { return this.patch(`/monitoring/alerts/${encodeURIComponent(id)}`, data) }
-  deleteAlert(id) { return this.delete(`/monitoring/alerts/${encodeURIComponent(id)}`) }
   getAuditLog(params) { return this.get('/audit-log', params) }
   getTrail(params) { return this.get('/trail', params) }
   exportTrail(params, format) { return this.download('/trail/export', { ...params, format }, `sentinel-trail.${format}`) }
@@ -196,7 +187,6 @@ class ApiClient {
   rotateKeys() { return this.post('/keys/rotate', { confirm: true }) }
   listUsers(params) { return this.get('/users', params) }
   updateUser(id, data) { return this.patch(`/users/${encodeURIComponent(id)}`, data) }
-  deleteUser(id) { return this.delete(`/users/${encodeURIComponent(id)}`) }
   getGithubRepos() { return this.get('/github/repos') }
   importGithubRepo(data) { return this.post('/apps/import', data) }
   getGithubStatus() { return this.get('/github/status') }
@@ -230,17 +220,8 @@ class ApiClient {
   verifyAuditLog(head) { return this.get('/audit-log/verify', { head }) }
 
   // The evidence bundle needs the Authorization header, so a plain <a href> cannot download it.
-  async downloadQuarantineEvidence(name) {
-    const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(name)}/quarantine/evidence`, { headers: this.getHeaders(), credentials: 'include' })
-    if (!res.ok) throw new Error(`Could not download the evidence (${res.status})`)
-    const url = URL.createObjectURL(await res.blob())
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `quarantine-${name}.tar.gz`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
+  downloadQuarantineEvidence(name) {
+    return this.download(`/apps/${encodeURIComponent(name)}/quarantine/evidence`, null, `quarantine-${name}.tar.gz`)
   }
 }
 

@@ -26,26 +26,10 @@ function requireAppOwnership(repoName, userId) {
 
 // EventSource cannot set custom headers, so SSE accepts ?token= in addition to Bearer and x-api-key.
 function authSSE(req, res, next) {
-  const apiKey = req.headers['x-api-key'];
-  if (apiKey) {
-    const keyBuf = Buffer.from(apiKey);
-    const adminBuf = Buffer.from(config.SENTINEL_API_KEY);
-    if (keyBuf.length === adminBuf.length && crypto.timingSafeEqual(keyBuf, adminBuf)) {
-      req.user = { id: 0, username: 'admin', role: 'owner' };
-      return next();
-    }
-    const user = require('../db').getDb().prepare('SELECT id, username, role FROM users WHERE api_key = ?').get(apiKey);
-    if (user) {
-      req.user = user;
-      return next();
-    }
-  }
-  const token = req.query.token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
-  if (!token) return res.status(401).json({ message: 'Authentication required' });
-  const decoded = verifyAccessToken(token);
-  if (!decoded) return res.status(401).json({ message: 'Invalid or expired token' });
-  req.user = decoded;
-  next();
+  const { user, error } = require('../services/identityService').authenticate(req, { allowQueryToken: true });
+  if (!user) return res.status(401).json({ message: error });
+  req.user = user;
+  return next();
 }
 
 router.get('/apps/:repoName/logs', authMiddleware, apiRateLimiter, (req, res) => {

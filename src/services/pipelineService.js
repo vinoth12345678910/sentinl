@@ -66,7 +66,7 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
     // The app's own production branch (empty = main or master), and the real git branch to check out when the
     // deploy's name differs from it (a fork's preview is named "<owner>-<branch>").
     PRODUCTION_BRANCH: (require('./teamService').appSettings(repoName) || {}).production_branch || '',
-    GIT_BRANCH: /^[A-Za-z0-9._/-]{1,100}$/.test(opts.gitBranch || '') && !String(opts.gitBranch).includes('..') ? opts.gitBranch : '',
+    GIT_BRANCH: /^[A-Za-z0-9._/-]{1,100}$/.test(opts.gitBranch || '') && !String(opts.gitBranch).startsWith('-') && !String(opts.gitBranch).includes('..') ? opts.gitBranch : '',
     // Only "source" or "source-<slug>": it becomes a folder name inside the app's directory.
     SOURCE_SUBDIR: /^source(-[a-z0-9-]{1,60})?$/.test(opts.sourceSubdir || '') ? opts.sourceSubdir : 'source',
   });
@@ -130,8 +130,15 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
     if (!exited) {
       logger.log(repoName, 'WARN', deploymentId, `Pipeline timed out after ${PIPELINE_TIMEOUT / 1000}s — sending SIGTERM`);
       writeToLog(logFile, `[WARN] Pipeline timed out after ${PIPELINE_TIMEOUT / 1000}s — sending SIGTERM`);
-      deploymentService.updateState(deploymentId, 'FAILED_AT_SPAWN', `timed out after ${PIPELINE_TIMEOUT / 1000}s`);
-      child.kill('SIGTERM');
+      const dep = deploymentService.read(deploymentId);
+      const timeoutState = !dep || dep.state === 'PENDING' || dep.state === 'STARTED' ? 'FAILED_AT_SPAWN' : 'FAILED';
+      deploymentService.updateState(deploymentId, timeoutState, `timed out after ${PIPELINE_TIMEOUT / 1000}s`);
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGTERM');
+        else child.kill('SIGTERM');
+      } catch {
+        try { child.kill('SIGTERM'); } catch {}
+      }
     }
   }, PIPELINE_TIMEOUT);
 

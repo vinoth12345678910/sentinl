@@ -30,11 +30,20 @@ done
 log_info "Provisioning SSL for: $ALL_DOMAINS"
 
 # Build certbot args using array
+DOMAIN_RE='^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-z0-9])?)+$'
+if ! echo "$PRIMARY_DOMAIN" | grep -qE "$DOMAIN_RE"; then
+    log_error "Invalid primary domain: $PRIMARY_DOMAIN"
+    exit 1
+fi
 CERTBOT_ARGS=(--nginx -d "$PRIMARY_DOMAIN")
 if [ -n "$ADDITIONAL_DOMAINS" ]; then
     read -ra DOMAIN_PARTS <<< "$ADDITIONAL_DOMAINS"
     for AD in "${DOMAIN_PARTS[@]}"; do
         if [ -n "$AD" ]; then
+            if ! echo "$AD" | grep -qE "$DOMAIN_RE"; then
+                log_error "Invalid additional domain: $AD"
+                exit 1
+            fi
             CERTBOT_ARGS+=(-d "$AD")
         fi
     done

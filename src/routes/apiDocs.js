@@ -37,7 +37,7 @@ const docs = {
     },
     domains: {
       list: { method: 'GET', path: '/apps/:repoName/domains', auth: true },
-      add: { method: 'POST', path: '/apps/:repoName/domains', auth: true, body: { domain: 'string', ssl_enabled: 'boolean' } },
+      add: { method: 'POST', path: '/apps/:repoName/domains', auth: true, body: { domain: 'string' } },
       remove: { method: 'DELETE', path: '/apps/:repoName/domains/:id', auth: true },
     },
     projects: {
@@ -48,7 +48,7 @@ const docs = {
       delete: { method: 'DELETE', path: '/projects/:id', auth: true },
     },
     teams: {
-      list: { method: 'GET', path: '/teams', auth: true, roles: ['admin'] },
+      list: { method: 'GET', path: '/teams', auth: true },
       create: { method: 'POST', path: '/teams', auth: true, roles: ['admin'], body: { name: 'string', description: 'string (optional)' } },
       get: { method: 'GET', path: '/teams/:id', auth: true },
       update: { method: 'PATCH', path: '/teams/:id', auth: true, roles: ['admin'] },

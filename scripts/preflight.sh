@@ -46,7 +46,7 @@ mkdir -p "$REPORT_DIR"
 
 # Add-on 5 (Env Drift Check) compares what the code reads with the variables set for this deployment.
 # Only the path is passed; the CLI reads variable NAMES from it and never keeps the values.
-export GUARD_ENV_FILE="$REPOS_DIR/$REPO_NAME/.env.deployment"
+export GUARD_ENV_FILE="${GUARD_ENV_FILE:-$REPOS_DIR/$REPO_NAME/.env.deployment}"
 # Add-on 7 (AI Review) finds the previously deployed commit from these, and caches its result there.
 export GUARD_APP_DIR="$REPOS_DIR/$REPO_NAME"
 export GUARD_DEPLOYMENT_ID="$DEPLOYMENT_ID"

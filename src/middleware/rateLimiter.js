@@ -1,4 +1,5 @@
 const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = rateLimit;
 
 function logRateLimit(req, res, next) {
   const msg = 'Too many requests';
@@ -22,4 +23,13 @@ const apiRateLimiter = rateLimit({
   handler: logRateLimit,
 });
 
-module.exports = { webhookRateLimiter, apiRateLimiter };
+const loginRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.LOGIN_RATE_LIMIT_MAX) || (Number(process.env.API_RATE_LIMIT_MAX) > 100 ? Number(process.env.API_RATE_LIMIT_MAX) : 20),
+  keyGenerator: (req) => `${ipKeyGenerator(req.ip)}:${String((req.body && req.body.username) || '').toLowerCase()}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: logRateLimit,
+});
+
+module.exports = { webhookRateLimiter, apiRateLimiter, loginRateLimiter };

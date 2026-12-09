@@ -310,6 +310,8 @@ function handleCrash(repoName, deploymentId, crashInfo) {
   if (target) {
     autopsy.rolled_back_to = target.deployment_id;
     autopsy.rollback_status = 'pending';
+  } else if (!info.recovered && !autopsy.drill) {
+    autopsy.rollback_reason = 'No previous successful image exists to roll back to (deploy a second version first).';
   }
 
   let saved = saveAutopsy(autopsy);
@@ -361,12 +363,39 @@ function handleCrash(repoName, deploymentId, crashInfo) {
     }).catch(() => {});
   }
 
-  logger.log(repoName, 'WARN', saved.deployment_id || '-', `Crash autopsy ${saved.id} recorded (reason=${saved.reason}, rollback=${saved.rollback_status})`);
+  logger.log(repoName, 'WARN', saved.deployment_id || '-', `Crash autopsy ${saved.id} recorded (reason=${saved.reason}, rollback=${saved.rollback_status}${saved.rollback_reason ? `: ${saved.rollback_reason}` : ''})`);
   return saved;
+}
+
+/** Lightweight live container check for /apps and /overview. Fails open (returns null) when Docker is unavailable. */
+function inspectContainerState(repoName) {
+  if (!validateRepoName(repoName)) return null;
+  const activeFile = path.join(config.REPOS_BASE_PATH, repoName, 'active_container.txt');
+  if (!fs.existsSync(activeFile)) return null;
+  let container;
+  try { container = fs.readFileSync(activeFile, 'utf-8').trim(); } catch { return null; }
+  if (!container || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(container)) return null;
+  try {
+    const out = execFileSync(
+      'docker',
+      ['inspect', '--format', '{{.State.Running}}|{{.State.Restarting}}|{{.State.ExitCode}}|{{.State.OOMKilled}}', container],
+      { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'pipe'] },
+    ).trim();
+    const [runStr, restStr, codeStr, oomStr] = out.split('|');
+    const running = runStr === 'true';
+    const restarting = restStr === 'true';
+    const exit_code = Number(codeStr) || 0;
+    const oom_killed = oomStr === 'true';
+    const health = restarting ? 'crashing' : (!running ? 'down' : 'running');
+    return { container, running, restarting, exit_code, oom_killed, health };
+  } catch {
+    return null;
+  }
 }
 
 module.exports = {
   detectCrash,
+  inspectContainerState,
   captureAutopsy,
   saveAutopsy,
   updateAutopsy,

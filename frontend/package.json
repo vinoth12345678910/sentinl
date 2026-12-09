@@ -7,7 +7,7 @@
     "dev": "node scripts/build-css.js && next dev -p 3001",
     "build": "node scripts/build-css.js && next build",
     "start": "next start -p 3001",
-    "test": "node test/verify-build.js",
+    "test": "node test/verify-build.js && node test/api-client.unit-test.mjs",
     "pretest": "npm run build",
     "test:e2e": "node test/screenshot.js"
   },

@@ -30,7 +30,7 @@ export default function ProjectsPage() {
               const n = p.app_count ?? p.apps?.length ?? 0
               return (
                 <li key={p.id || p.name}>
-                  <Link href={`/dashboard/projects/${p.id || p.name}`} className="group flex items-center gap-4 px-6 py-4 hover:bg-muted/60">
+                  <Link href={`/dashboard/projects/${encodeURIComponent(p.id || p.name)}`} className="group flex items-center gap-4 px-6 py-4 hover:bg-muted/60">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><FolderKanban className="size-5" /></div>
                     <div className="min-w-0 flex-1">
                       <div className="font-medium">{p.name}</div>

@@ -166,10 +166,11 @@ async function appChecks() {
   // Containers: run as root? published on every interface (bypassing nginx and HTTPS)?
   const names = apps.map((a) => a.repo_name);
   if (names.length) {
-    const r = await run(dockerBin(), ['inspect', '--format', '{{json .}}', ...names]);
-    if (!r.ok && !r.out.trim()) {
+    const ping = await run(dockerBin(), ['info', '--format', '{{.ServerVersion}}']);
+    if (!ping.ok) {
       out.push(check('app.containers', 'Apps', 'high', 'Containers checked (user and published ports)', 'skip', 'Docker is not reachable from Sentinel.', 'Run Sentinel on the server where Docker runs.'));
     } else {
+      const r = await run(dockerBin(), ['inspect', '--format', '{{json .}}', ...names]);
       for (const line of r.out.split('\n').filter(Boolean)) {
         let c; try { c = JSON.parse(line); } catch { continue; }
         const name = String(c.Name || '').replace(/^\//, '');

@@ -13,7 +13,8 @@ router.get('/keys', apiRateLimiter, (req, res) => {
   try {
     res.json(keyService.list());
   } catch (err) {
-    res.status(500).json({ message: `Could not read the keyring: ${err.message}` });
+    console.error('Keyring list error:', err);
+    res.status(500).json({ message: 'Could not read the keyring' });
   }
 });
 
@@ -24,7 +25,8 @@ router.post('/keys/rotate', apiRateLimiter, (req, res) => {
   try {
     res.json(keyService.rotate(req.user));
   } catch (err) {
-    res.status(500).json({ message: `Rotation failed: ${err.message}` });
+    console.error('Keyring rotate error:', err);
+    res.status(500).json({ message: 'Rotation failed' });
   }
 });
 

@@ -275,7 +275,7 @@ export default function AppDetailPage() {
   useGuard()
   const { can, access, refreshAccess } = useAuth() // what this person's role allows (the server enforces it as well)
   const router = useRouter()
-  const name = router.query.name ? decodeURIComponent(router.query.name) : ''
+  const name = typeof router.query.name === 'string' ? router.query.name : ''
   const [app, setApp] = useState(undefined)
   const [deployments, setDeployments] = useState([])
   const [domains, setDomains] = useState([])
@@ -345,7 +345,8 @@ export default function AppDetailPage() {
   const canDeploy = can('app.deploy', name)
   const live = deployments.find(d => d.active)
   const failed = latest && depState(latest) === 'FAILED'
-  const status = deploying ? 'deploying' : live ? (failed ? 'degraded' : 'running') : failed ? 'failed' : 'not deployed'
+  const containerHealth = app.container_state?.health || (app.status === 'crashing' || app.status === 'down' ? app.status : null)
+  const status = deploying ? 'deploying' : (containerHealth === 'crashing' || containerHealth === 'down') ? containerHealth : live ? (failed ? 'degraded' : 'running') : failed ? 'failed' : 'not deployed'
   const allDomains = [...(app.domain ? [{ domain: app.domain, verified: true, primary: true }] : []), ...domains.map(d => (typeof d === 'string' ? { domain: d } : d))]
   const recentCrashes = (crashes || []).filter(c => !c.drill && c.detected_at && Date.now() - new Date(c.detected_at) < 7 * 86400000)
 

@@ -45,6 +45,15 @@ CATCHEOF
 fi
 
 # Build server_name with all domains
+DOMAIN_RE='^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$'
+if ! echo "$DOMAIN" | grep -qE "$DOMAIN_RE"; then
+    log_error "Invalid domain: $DOMAIN"
+    exit 1
+fi
+if ! echo "$HOST_PORT" | grep -qE '^[0-9]+$' || ! echo "$LISTEN_PORT" | grep -qE '^[0-9]+$'; then
+    log_error "Invalid port"
+    exit 1
+fi
 SERVER_NAME="$DOMAIN"
 if [ -n "${CUSTOM_DOMAINS:-}" ]; then
     IFS=',' read -ra DOMAINS <<< "$CUSTOM_DOMAINS"
@@ -52,6 +61,10 @@ if [ -n "${CUSTOM_DOMAINS:-}" ]; then
         # trim whitespace using read
         read -r CD_TRIMMED <<< "$CD"
         if [ -n "$CD_TRIMMED" ]; then
+            if ! echo "$CD_TRIMMED" | grep -qE "$DOMAIN_RE"; then
+                log_error "Invalid custom domain: $CD_TRIMMED"
+                exit 1
+            fi
             SERVER_NAME="$SERVER_NAME $CD_TRIMMED"
         fi
     done
@@ -79,6 +92,9 @@ server {
 
     location / {
         proxy_pass http://$UPSTREAM_NAME;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;

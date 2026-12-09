@@ -31,9 +31,9 @@ export default function LogsTab({ repoName }) {
       .then(d => { if (!cancelled && Array.isArray(d?.logs)) setLines(d.logs) })
       .catch(e => { if (!cancelled) setError(e.message) })
       .finally(() => {
-        if (cancelled) return
+        if (cancelled || !api.token) return
         // tail=0 avoids duplicating the lines already fetched above.
-        es = new EventSource(`${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0&token=${encodeURIComponent(api.token || '')}`)
+        es = new EventSource(`${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0&token=${encodeURIComponent(api.token)}`)
         es.onopen = () => setLive(true)
         es.onerror = () => setLive(false)
         es.onmessage = (ev) => {

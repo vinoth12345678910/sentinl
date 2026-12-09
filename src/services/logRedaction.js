@@ -12,10 +12,11 @@ const TOKEN_PATTERNS = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, // Slack
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b/g, // Stripe
   /\bAIza[0-9A-Za-z_-]{35}\b/g, // Google API key
+  /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, // Anthropic API key
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // JWT
 ];
 
-const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
 // scheme://user:password@host
 const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
@@ -42,7 +43,7 @@ function redactLine(line, secretValues = []) {
     for (const secret of cleanSecrets(secretValues)) {
       out = out.split(secret).join(MASK);
     }
-    out = out.replace(PRIVATE_KEY_HEADER, '[REDACTED PRIVATE KEY]');
+    out = out.replace(PRIVATE_KEY_BLOCK, '[REDACTED PRIVATE KEY]');
     out = out.replace(URL_CREDENTIALS, `$1${MASK}@`);
     out = out.replace(BEARER, `$1${MASK}`);
     for (const re of TOKEN_PATTERNS) out = out.replace(re, MASK);

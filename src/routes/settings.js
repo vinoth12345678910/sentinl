@@ -12,18 +12,22 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 const settingsService = require('../services/settingsService');
 const cloudflareService = require('../services/cloudflareService');
 const domainService = require('../services/domainService');
+const accessService = require('../services/accessService');
 const auditLogService = require('../services/auditLogService');
 
 const router = express.Router();
 const CF_STATUS = { INVALID: 400, AUTH: 400, CONFLICT: 409, NOT_CONNECTED: 409, API: 502 }; // never 401: that would sign the person out
 
-function describe() {
+function describe(user) {
   const base = settingsService.baseDomain();
+  const cf = cloudflareService.status();
+  const canManage = user && accessService.can(user, 'settings.manage');
+  const cloudflare = canManage || !cf ? cf : { ...cf, tunnel_id: undefined, tunnel_hostname: undefined, hostnames: undefined };
   return {
     base_domain: base || null,
     base_domain_from_env: !!process.env.BASE_DOMAIN,
     routing: domainService.routingMode(),
-    cloudflare: cloudflareService.status(),
+    cloudflare,
     example: base ? `https://my-app.${base}` : null,
   };
 }
@@ -33,7 +37,7 @@ function cfFail(res, err) {
   return res.status(500).json({ message: 'Cloudflare setup failed' });
 }
 
-router.get('/settings/domain', authMiddleware, apiRateLimiter, (req, res) => res.json(describe()));
+router.get('/settings/domain', authMiddleware, apiRateLimiter, (req, res) => res.json(describe(req.user)));
 
 router.put('/settings/domain', authMiddleware, apiRateLimiter, (req, res) => {
   if (process.env.BASE_DOMAIN) return res.status(409).json({ message: 'BASE_DOMAIN is set in the server environment; change it there' });
@@ -41,13 +45,13 @@ router.put('/settings/domain', authMiddleware, apiRateLimiter, (req, res) => {
   if (raw === null || raw === '') {
     settingsService.del('base_domain');
     auditLogService.log(req.user, 'settings.domain', 'settings', 'base_domain', { base_domain: null });
-    return res.json(describe());
+    return res.json(describe(req.user));
   }
   const base = settingsService.cleanDomain(raw);
   if (!base) return res.status(400).json({ message: 'Enter your domain like mycompany.com' });
   settingsService.set('base_domain', base);
   auditLogService.log(req.user, 'settings.domain', 'settings', 'base_domain', { base_domain: base });
-  res.json(describe());
+  res.json(describe(req.user));
 });
 
 // The GitHub OAuth app's Client ID (not a secret): with it, people connect GitHub by typing a code, no public callback.
@@ -70,14 +74,14 @@ router.post('/settings/cloudflare', authMiddleware, apiRateLimiter, async (req, 
     await cloudflareService.connect({ token, baseDomain: base });
     // The token is never written to the audit log.
     auditLogService.log(req.user, 'settings.cloudflare_connect', 'settings', 'cloudflare', { base_domain: settingsService.baseDomain() });
-    res.status(201).json(describe());
+    res.status(201).json(describe(req.user));
   } catch (err) { cfFail(res, err); }
 });
 
 router.post('/settings/cloudflare/sync', authMiddleware, apiRateLimiter, async (req, res) => {
   try {
     const r = await cloudflareService.syncRoutes({ force: true });
-    res.json({ ...r, ...describe() });
+    res.json({ ...r, ...describe(req.user) });
   } catch (err) { cfFail(res, err); }
 });
 

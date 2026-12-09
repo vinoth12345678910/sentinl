@@ -84,14 +84,19 @@ function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data
   const db = openDb(dataDir);
   const keys = loadKeys(dataDir);
   const app = express();
-  app.set('trust proxy', 1);
+  const cpTrustProxy = process.env.CP_TRUST_PROXY;
+  app.set('trust proxy', cpTrustProxy ? (/^\d+$/.test(cpTrustProxy) ? Number(cpTrustProxy) : cpTrustProxy) : 'loopback');
   app.disable('x-powered-by');
   app.use(express.json({ limit: '50kb' }));
   app.use(cookieParser());
   app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' }); next(); });
   const strict = limiter(Number(process.env.CP_RATE_LIMIT) || 60, 60 * 1000);
 
-  const base = (req) => publicUrl || `${req.protocol}://${req.get('host')}`;
+  const safeHost = (req) => {
+    const h = String(req.get('host') || '');
+    return /^[a-z0-9.-]+(:\d+)?$/i.test(h) ? h : 'localhost';
+  };
+  const base = (req) => publicUrl || `${req.protocol}://${safeHost(req)}`;
   const bearer = (req) => (/^Bearer (.+)$/.exec(req.get('authorization') || '') || [])[1];
 
   app.get('/health', (req, res) => res.json({ ok: true }));
@@ -247,6 +252,13 @@ function createApp({ dataDir = process.env.CP_DATA || path.join(__dirname, 'data
   });
 
   app.use(express.static(path.join(__dirname, 'public')));
+  app.use((err, req, res, next) => {
+    if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+      return res.status(400).json({ message: 'Invalid JSON request body' });
+    }
+    console.error('Control plane error:', err);
+    return res.status(500).json({ message: 'Internal server error' });
+  });
   app.close = () => db.close();
   app.publicKey = keys.publicKey;
   return app;

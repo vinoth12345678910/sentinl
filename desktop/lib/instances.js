@@ -12,7 +12,7 @@ function normalizeUrl(raw) {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
   let u;
   try { u = new URL(s); } catch { return null; }
-  const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]$)/.test(u.hostname) || u.hostname.endsWith('.local');
+  const local = /^(localhost$|127\.\d{1,3}\.\d{1,3}\.\d{1,3}$|10\.\d{1,3}\.\d{1,3}\.\d{1,3}$|192\.168\.\d{1,3}\.\d{1,3}$|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$|\[::1\]$)/.test(u.hostname) || u.hostname.endsWith('.local');
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return null;
   if (u.username || u.password) return null;
   return u.origin;

@@ -16,7 +16,7 @@ import { formatDate } from '@/lib/utils'
 export default function AutopsyPage() {
   useGuard()
   const router = useRouter()
-  const name = router.isReady && router.query.name ? decodeURIComponent(router.query.name) : ''
+  const name = router.isReady && typeof router.query.name === 'string' ? router.query.name : ''
   const id = router.isReady ? router.query.id : null
   const [autopsy, setAutopsy] = useState(null)
   const [list, setList] = useState([])

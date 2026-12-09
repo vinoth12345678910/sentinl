@@ -14,6 +14,11 @@ validate_args "REPO_NAME" "$REPO_NAME" "DEPLOYMENT_ID" "$DEPLOYMENT_ID" "HOST_PO
 log_info "Starting deploy for $REPO_NAME"
 
 REPO_DIR="$REPOS_DIR/$REPO_NAME"
+if [ -f "$REPO_DIR/quarantined.txt" ]; then
+    log_error "$REPO_NAME is quarantined — refusing to deploy"
+    update_state "FAILED_AT_DEPLOY" "App is quarantined"
+    exit 1
+fi
 BUILDS_DIR="$REPO_DIR/builds"
 BUILD_FILE="$BUILDS_DIR/current_build.txt"
 ACTIVE_CONTAINER_FILE="$REPO_DIR/active_container.txt"
@@ -77,6 +82,12 @@ if { [ "$DEPLOY_STRATEGY" = "canary" ] || [ "$DEPLOY_STRATEGY" = "bluegreen" ]; 
         log_warn "Canary: this app has no nginx config with a traffic split yet — deploying normally"
     else
         CANARY_NAME="${REPO_NAME}-canary"
+        if grep -qE '"status": *"(running|promoting|promote_failed)"' "$REPO_DIR/canary/state.json" 2>/dev/null; then
+            log_warn "Canary: aborting earlier canary rollout before starting new canary"
+            curl -s -o /dev/null -X POST "$BACKEND_URL/apps/$REPO_NAME/canary/abort" \
+                -H "Content-Type: application/json" -H "x-api-key: $SENTINEL_API_KEY" \
+                -d '{"reason":"Replaced by a newer canary deployment"}' 2>/dev/null || true
+        fi
         CANARY_PORT=$(find_free_port || true)
         if [ -z "$CANARY_PORT" ]; then
             log_warn "Canary: no free port — deploying normally"
@@ -125,7 +136,7 @@ sys.stdout.write(json.dumps({
 fi
 
 # A standard deploy replaces the stable version, so an unfinished canary of an older build must end first.
-if [ "${CANARY_PROMOTE:-0}" != "1" ] && grep -q '"status": "running"' "$REPO_DIR/canary/state.json" 2>/dev/null; then
+if [ "${CANARY_PROMOTE:-0}" != "1" ] && grep -qE '"status": *"(running|promoting|promote_failed)"' "$REPO_DIR/canary/state.json" 2>/dev/null; then
     log_warn "A canary rollout is still running: aborting it before this deployment replaces the stable version"
     curl -s -o /dev/null -X POST "$BACKEND_URL/apps/$REPO_NAME/canary/abort" \
         -H "Content-Type: application/json" -H "x-api-key: $SENTINEL_API_KEY" \

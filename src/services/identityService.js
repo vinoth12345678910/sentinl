@@ -39,7 +39,8 @@ function authenticate(req, { allowQueryToken = false } = {}) {
     if (keyBuf.length === adminKeyBuf.length && crypto.timingSafeEqual(keyBuf, adminKeyBuf)) {
       return { user: { id: 0, username: 'admin', role: 'owner', org_id: accessService.orgId() } };
     }
-    const row = getDb().prepare('SELECT id FROM users WHERE api_key = ?').get(apiKey);
+    const keyHash = authService.hashToken(apiKey);
+    const row = getDb().prepare('SELECT id FROM users WHERE api_key = ? OR api_key = ?').get(keyHash, apiKey);
     if (row) {
       const user = accessService.loadUser(row.id);
       if (user) return { user };

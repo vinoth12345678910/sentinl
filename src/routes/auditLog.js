@@ -9,16 +9,19 @@ const router = express.Router();
 router.get('/audit-log', authMiddleware, requireRole('admin'), apiRateLimiter, (req, res) => {
   try {
     const { limit, offset, user_id, action, resource_type } = req.query;
+    const rawLimit = parseInt(limit, 10);
+    const rawOffset = parseInt(offset, 10);
     const entries = auditLogService.list({
-      limit: parseInt(limit) || 100,
-      offset: parseInt(offset) || 0,
+      limit: Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 500) : 100,
+      offset: Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0,
       userId: user_id || null,
       action: action || null,
       resourceType: resource_type || null,
     });
     res.json(entries);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('Audit log list error:', err);
+    res.status(500).json({ message: 'Failed to load audit log' });
   }
 });
 
@@ -27,7 +30,8 @@ router.get('/audit-log/stats', authMiddleware, requireRole('admin'), apiRateLimi
     const stats = auditLogService.getStats();
     res.json(stats);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('Audit log stats error:', err);
+    res.status(500).json({ message: 'Failed to load audit stats' });
   }
 });
 
@@ -40,7 +44,8 @@ router.get('/audit-log/verify', authMiddleware, requireRole('admin'), apiRateLim
   try {
     res.json({ enabled: true, ...auditChain.verifyChain(head) });
   } catch (err) {
-    res.status(500).json({ enabled: true, message: err.message });
+    console.error('Audit chain verify error:', err);
+    res.status(500).json({ enabled: true, message: 'Audit chain verification failed' });
   }
 });
 

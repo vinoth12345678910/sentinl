@@ -23,11 +23,12 @@ router.post('/projects', authMiddleware, apiRateLimiter, (req, res) => {
     const name = n.value;
     const description = d.value;
     const db = getDb();
-    const existing = db.prepare('SELECT id FROM projects WHERE name = ? AND user_id = ?').get(name, req.user.id);
+    const ownerId = req.user.id === 0 ? null : req.user.id;
+    const existing = ownerId !== null ? db.prepare('SELECT id FROM projects WHERE name = ? AND user_id = ?').get(name, ownerId) : null;
     if (existing) {
       return res.status(409).json({ message: 'Project already exists' });
     }
-    const result = db.prepare('INSERT INTO projects (name, description, user_id) VALUES (?, ?, ?)').run(name, description || null, req.user.id);
+    const result = db.prepare('INSERT INTO projects (name, description, user_id) VALUES (?, ?, ?)').run(name, description || null, ownerId);
     const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid);
     res.status(201).json(project);
   } catch (err) {
@@ -70,14 +71,15 @@ router.patch('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
     const db = getDb();
     const project = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
     if (!project) return res.status(404).json({ message: 'Project not found' });
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const updates = {};
-    if (req.body.name !== undefined) {
-      const n = cleanName(req.body.name, 'Project name');
+    if (body.name !== undefined) {
+      const n = cleanName(body.name, 'Project name');
       if (!n.ok) return res.status(400).json({ message: n.message });
       updates.name = n.value;
     }
-    if (req.body.description !== undefined) {
-      const d = cleanDescription(req.body.description, 'Project description');
+    if (body.description !== undefined) {
+      const d = cleanDescription(body.description, 'Project description');
       if (!d.ok) return res.status(400).json({ message: d.message });
       updates.description = d.value;
     }

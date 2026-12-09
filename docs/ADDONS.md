@@ -224,7 +224,7 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 ---
 
-## Environment switches (all off by default)
+## Environment switches (`AUDIT_CHAIN=1` and `GUARD_ENV_DRIFT=1` on by default; others off by default)
 
 | Variable | Add-on | Purpose |
 |---|---|---|

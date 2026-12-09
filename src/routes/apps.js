@@ -31,13 +31,26 @@ function latestDeploymentStatus(repoName) {
   } catch { return 'inactive'; }
 }
 
+function appStatusWithContainer(repoName) {
+  const depStatus = latestDeploymentStatus(repoName);
+  const containerState = require('../services/flightRecorder').inspectContainerState(repoName);
+  let status = depStatus;
+  if ((depStatus === 'SUCCESS' || depStatus === 'ROLLED_BACK') && containerState && (containerState.health === 'crashing' || containerState.health === 'down')) {
+    status = containerState.health;
+  }
+  return { status, container_state: containerState };
+}
+
 router.get('/apps', authMiddleware, apiRateLimiter, (req, res) => {
   // Only the apps this user may reach: all of them for an owner, otherwise created or granted apps.
   const names = require('../services/accessService').listAccessibleApps(req.user);
   const apps = names.map(name => {
     const cfg = appConfigService.getAppConfig(name);
-    const r = { repo_name: name };
-    if (cfg) cfg.status = latestDeploymentStatus(r.repo_name);
+    if (cfg) {
+      const live = appStatusWithContainer(name);
+      cfg.status = live.status;
+      cfg.container_state = live.container_state;
+    }
     return cfg;
   }).filter(Boolean);
   res.json(apps);
@@ -53,7 +66,9 @@ router.get('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
   }
   const config = appConfigService.getAppConfig(repoName);
   if (!config) return res.status(404).json({ message: 'App not found' });
-  config.status = latestDeploymentStatus(repoName);
+  const live = appStatusWithContainer(repoName);
+  config.status = live.status;
+  config.container_state = live.container_state;
   res.json(config);
 });
 
@@ -170,7 +185,9 @@ router.patch('/apps/:repoName/domain', authMiddleware, apiRateLimiter, (req, res
 
   try {
     const updated = appConfigService.updateAppConfig(repoName, update);
-    domainService.applyRouting(repoName); // background: Cloudflare routes or nginx, failures are logged
+    if (!(req.body && req.body.skip_routing === true && req.user && req.user.id === 0)) {
+      domainService.applyRouting(repoName); // background: Cloudflare routes or nginx, failures are logged
+    }
     res.json(updated);
   } catch (err) {
     res.status(500).json({ message: 'Failed to update domain' });
@@ -225,10 +242,19 @@ router.delete('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter
   const previews = app.previews || {};
   if (!previews[branch]) return res.status(404).json({ message: 'Preview not found for this branch' });
 
+  const prev = previews[branch];
   delete previews[branch];
 
   try {
+    const slug = branch.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'preview';
+    const pvName = `${repoName}-pv-${slug}`;
+    require('child_process').execFile('docker', ['rm', '-f', pvName], () => {});
+    try {
+      require('fs').rmSync(require('path').join(require('../config').REPOS_BASE_PATH, repoName, 'previews', slug), { recursive: true, force: true });
+    } catch { /* ignore */ }
     const updated = appConfigService.updateAppConfig(repoName, { previews });
+    if (prev && prev.domain) domainService.removePreviewRouting(repoName, prev.domain);
+    else domainService.applyRouting(repoName);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ message: 'Failed to remove preview' });
@@ -416,11 +442,14 @@ router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, 
 });
 
 // POST /apps/:repoName/deployments/:deploymentId/rollback — rollback to a specific deployment
-router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware, apiRateLimiter, (req, res) => {
+router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName, deploymentId } = req.params;
 
   if (!validateRepoName(repoName)) {
     return res.status(400).json({ message: 'Invalid repository name' });
+  }
+  if (!require('../middleware/validateInput').validateDeploymentId(deploymentId)) {
+    return res.status(400).json({ message: 'Invalid deployment ID' });
   }
 
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
@@ -437,6 +466,9 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
   if (targetDeployment.state !== 'SUCCESS') {
     return res.status(400).json({ message: 'Can only roll back to a successful deployment' });
   }
+
+  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch { /* no active canary */ }
+  try { require('./env').writeEnvFiles(repoName); } catch { /* best effort */ }
 
   const timestamp = Date.now().toString();
   const deployment = createDeployment({
@@ -461,7 +493,7 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
   res.status(200).json({ deployment_id: deployment.deployment_id, target_deployment: deploymentId, message: 'Rollback initiated' });
 });
 
-router.post('/apps/:repoName/rollback', authMiddleware, apiRateLimiter, (req, res) => {
+router.post('/apps/:repoName/rollback', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName } = req.params;
 
   if (!validateRepoName(repoName)) {
@@ -470,6 +502,9 @@ router.post('/apps/:repoName/rollback', authMiddleware, apiRateLimiter, (req, re
 
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
   const appCfg = appConfigService.getAppConfig(repoName);
+
+  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch { /* no active canary */ }
+  try { require('./env').writeEnvFiles(repoName); } catch { /* best effort */ }
 
   const timestamp = Date.now().toString();
   const deployment = createDeployment({

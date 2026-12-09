@@ -17,10 +17,39 @@ function openServer(item) {
   });
   open.set(item.id, w);
   w.on('closed', () => open.delete(item.id));
-  // Stay inside this server; everything else opens in the normal browser
+  // Stay inside this server (except active OAuth/SSO sign-in flows); everything else opens in the normal browser.
   const inside = (u) => { try { return new URL(u).origin === item.url; } catch { return false; } };
-  w.webContents.setWindowOpenHandler(({ url }) => { if (!inside(url)) shell.openExternal(url); return { action: 'deny' }; });
-  w.webContents.on('will-navigate', (e, url) => { if (!inside(url)) { e.preventDefault(); shell.openExternal(url); } });
+  const safeExternal = (u) => { try { const p = new URL(u).protocol; return p === 'https:' || p === 'http:'; } catch { return false; } };
+  let oauthActive = false;
+  const isOAuthStart = (u) => {
+    try {
+      const p = new URL(u);
+      return p.origin === item.url && (p.pathname.endsWith('/central/start') || p.pathname.endsWith('/central/connect') || p.pathname.endsWith('/auth/github'));
+    } catch { return false; }
+  };
+  w.webContents.on('will-redirect', (e, url) => {
+    if (isOAuthStart(url)) oauthActive = true;
+    if (!inside(url) && !oauthActive) {
+      e.preventDefault();
+      if (safeExternal(url)) shell.openExternal(url);
+    }
+  });
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (inside(url)) w.loadURL(url);
+    else if (safeExternal(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    if (isOAuthStart(url)) { oauthActive = true; return; }
+    if (inside(url)) { oauthActive = false; return; }
+    if (oauthActive && safeExternal(url)) return;
+    e.preventDefault();
+    if (safeExternal(url)) shell.openExternal(url);
+  });
+  w.webContents.on('did-fail-load', (e, code, desc) => {
+    if (code === -3) return; // aborted
+    w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<h2>Cannot reach ${item.name}</h2><p>${desc} (${code})</p>`)}`);
+  });
   w.loadURL(`${item.url}/login`);
 }
 
@@ -29,6 +58,8 @@ function createWindow() {
     width: 520, height: 640, title: 'Sentinel',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => { win = null; });
 }
@@ -44,7 +75,9 @@ ipcMain.handle('instances:open', (e, id) => { const i = inst.load(file()).find((
 app.whenReady().then(() => {
   if (process.argv.includes('--smoke')) { console.log('SMOKE_OK', app.getVersion()); app.quit(); return; }
   createWindow();
-  tray = new Tray(nativeImage.createEmpty());
+  // 16x16 solid signal-orange PNG icon so the tray is visible on Windows and Linux.
+  const trayIcon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVR42mP8z8DwnwEKRg0Y1QBqgFEGgwwGAQAA//8DAPsGA/6V5q5HAAAAAElFTkSuQmCC');
+  tray = new Tray(trayIcon);
   tray.setToolTip('Sentinel');
   const rebuild = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Sentinel servers…', click: () => (win ? win.focus() : createWindow()) },

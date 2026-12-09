@@ -20,8 +20,15 @@ if (fs.existsSync(appsDir)) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(appsDir, file), 'utf-8'));
       db.prepare(`
-        INSERT OR REPLACE INTO app_configs (repo_name, repo_url, health_path, container_port, host_port, is_sentinel, registered_at, updated_at)
+        INSERT INTO app_configs (repo_name, repo_url, health_path, container_port, host_port, is_sentinel, registered_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(repo_name) DO UPDATE SET
+          repo_url = COALESCE(excluded.repo_url, app_configs.repo_url),
+          health_path = excluded.health_path,
+          container_port = excluded.container_port,
+          host_port = excluded.host_port,
+          is_sentinel = excluded.is_sentinel,
+          updated_at = COALESCE(excluded.updated_at, app_configs.updated_at)
       `).run(
         data.repo_name,
         data.repo_url || null,

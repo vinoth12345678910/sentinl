@@ -182,16 +182,44 @@ function writeNginx(repoName, domain, { port, main = true } = {}) {
 /** Apply the app's current domains to whatever serves them. Runs in the background; failures are logged. */
 async function applyRouting(repoName) {
   const mode = routingMode();
+  const app = appConfigService.getAppConfig(repoName);
   if (mode === 'tunnel') {
     if (internalNginx()) {
-      const app = appConfigService.getAppConfig(repoName);
       if (app && app.domain) await writeNginx(repoName, app.domain.toLowerCase());
+      if (app && app.previews) {
+        for (const p of Object.values(app.previews)) {
+          if (p && p.domain && p.host_port) {
+            await writeNginx(repoName, String(p.domain).toLowerCase(), { port: p.host_port, main: false });
+          }
+        }
+      }
     }
     return require('./cloudflareService').syncRoutes()
       .catch((err) => logger.log(repoName, 'WARN', '-', `Could not update the Cloudflare routes: ${err.message}`));
   }
   if (mode !== 'nginx') return undefined;
-  return writeNginx(repoName, '');
+  const domain = app && app.domain ? app.domain.toLowerCase() : '';
+  await writeNginx(repoName, domain);
+  if (app && app.ssl && domain) {
+    const extra = (app.custom_domains ? Object.entries(app.custom_domains).filter(([, i]) => i && i.verified).map(([d]) => d) : []);
+    await new Promise((resolve) => {
+      execFile('bash', ['./provision-ssl.sh', domain, ...extra], { cwd: config.SCRIPTS_PATH, timeout: 60000 }, () => resolve());
+    });
+  }
+  return undefined;
+}
+
+function removePreviewRouting(repoName, domain) {
+  if (domain) {
+    const avail = nginxConfPath(domain);
+    const enabledDir = process.env.NGINX_SITES_ENABLED || '/etc/nginx/sites-enabled';
+    const enabled = path.join(enabledDir, path.basename(avail));
+    try { fs.rmSync(avail, { force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(enabled, { force: true }); } catch { /* ignore */ }
+    const reloadCmd = process.env.NGINX_RELOAD_CMD || 'nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true';
+    require('child_process').exec(reloadCmd, () => {});
+  }
+  return applyRouting(repoName);
 }
 
 /** Where nginx-config.sh keeps the server block of a domain (same naming as the script). */

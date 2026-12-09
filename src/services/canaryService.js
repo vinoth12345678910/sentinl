@@ -232,21 +232,36 @@ const defaultOps = {
   // starting another canary or safe-rollout. Resolves true when deploy.sh exits 0.
   replaceStable(state) {
     return new Promise((resolve) => {
+      if (fs.existsSync(path.join(repoDir(state.repo_name), 'quarantined.txt'))) {
+        resolve(false);
+        return;
+      }
       const logDir = path.join(repoDir(state.repo_name), 'logs');
       fs.mkdirSync(logDir, { recursive: true });
+      const lockFile = path.join(repoDir(state.repo_name), '.deploy.lock');
+      let wroteLock = false;
+      try {
+        fs.writeFileSync(lockFile, `${Math.floor(Date.now() / 1000)}\n${process.pid}\n${state.deployment_id}\n`, { flag: 'wx' });
+        wroteLock = true;
+      } catch { /* another lock exists */ }
       const out = fs.openSync(path.join(logDir, 'pipeline.log'), 'a');
       const env = Object.assign({}, process.env, {
         BACKEND_URL: config.BACKEND_URL, SENTINEL_API_KEY: config.SENTINEL_API_KEY, REPOS_DIR: config.REPOS_BASE_PATH,
         CANARY_PROMOTE: '1', PROMOTE_IMAGE: state.image, SAFE_ROLLOUT: '0',
       });
+      const bashBin = process.platform === 'win32' ? (process.env.BASH_BIN || 'bash') : 'bash';
       let child;
+      const cleanup = () => {
+        try { fs.closeSync(out); } catch {}
+        if (wroteLock) try { fs.rmSync(lockFile, { force: true }); } catch {}
+      };
       try {
-        child = spawn('bash', [path.join(config.SCRIPTS_PATH, 'deploy.sh'), state.repo_name, state.deployment_id,
+        child = spawn(bashBin, [path.join(config.SCRIPTS_PATH, 'deploy.sh'), state.repo_name, state.deployment_id,
           String(state.stable_port), String(state.container_port), state.health_path, envFileFor(state.repo_name)],
         { cwd: config.SCRIPTS_PATH, env, stdio: ['ignore', out, out] });
-      } catch { fs.closeSync(out); resolve(false); return; }
-      child.on('error', () => { try { fs.closeSync(out); } catch {} resolve(false); });
-      child.on('exit', (code) => { try { fs.closeSync(out); } catch {} resolve(code === 0); });
+      } catch { cleanup(); resolve(false); return; }
+      child.on('error', () => { cleanup(); resolve(false); });
+      child.on('exit', (code) => { cleanup(); resolve(code === 0); });
     });
   },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -352,7 +367,11 @@ async function abort(repo, reason, user) {
   busy.add(repo);
   try {
     const state = readState(repo);
-    if (!state || state.status !== 'running') throw new CanaryError('NOT_RUNNING', 'There is no canary rollout running for this app');
+    if (state && state.status === 'promoting') {
+      state.status = 'promote_failed';
+      saveState(repo, state);
+    }
+    if (!state || !['running', 'promote_failed'].includes(state.status)) throw new CanaryError('NOT_RUNNING', 'There is no canary rollout running for this app');
     const by = user && user.username ? ` by ${user.username}` : '';
     await finish(repo, state, 'aborted', `${reason || 'Aborted'}${reason ? '' : by}`, { user });
     return publicState(state);
@@ -364,10 +383,17 @@ async function abort(repo, reason, user) {
 /** Replace the stable version with the new one, with no downtime. Allowed from "running" and after a failed attempt. */
 async function promote(repo, user) {
   checkRepo(repo);
+  if (fs.existsSync(path.join(repoDir(repo), 'quarantined.txt'))) {
+    throw new CanaryError('QUARANTINED', 'App is quarantined');
+  }
   if (busy.has(repo)) throw new CanaryError('BUSY', 'A canary action is in progress for this app');
   busy.add(repo);
   try {
     const state = readState(repo);
+    if (state && state.status === 'promoting') {
+      state.status = 'promote_failed';
+      saveState(repo, state);
+    }
     if (!state || !['running', 'promote_failed'].includes(state.status)) throw new CanaryError('NOT_RUNNING', 'There is no canary rollout to promote for this app');
     return await promoteLocked(repo, state, user);
   } finally {
@@ -452,7 +478,13 @@ function bump(window, ok) { if (ok) window.ok++; else window.fail++; }
 async function tick(repo, nowMs = Date.now()) {
   if (busy.has(repo)) return null;
   const state = readState(repo);
+  if (state && state.status === 'promoting') {
+    state.status = 'promote_failed';
+    saveState(repo, state);
+    return publicState(state);
+  }
   if (!state || state.status !== 'running') return state ? publicState(state) : null;
+  if (fs.existsSync(path.join(repoDir(repo), 'quarantined.txt'))) return publicState(state);
   busy.add(repo);
   try {
     // If Sentinel itself was down, do not count the silence as healthy time: restart the step's clock.

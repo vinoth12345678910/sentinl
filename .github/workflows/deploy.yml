@@ -1,5 +1,8 @@
 name: CI + Deploy
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
@@ -96,8 +99,9 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             set -e
-            cd ${{ secrets.SENTINEL_HOME || '/opt/Sentinel' }}
+            cd "${{ secrets.SENTINEL_HOME || '/opt/Sentinel' }}"
             git pull origin main
             npm ci --production
-            pm2 restart sentinel --wait-ready
+            npm ci --prefix frontend && npm run build:frontend
+            pm2 startOrReload ecosystem.config.js --update-env
             echo "Deploy complete — $(date)"

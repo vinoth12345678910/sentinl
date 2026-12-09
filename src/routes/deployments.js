@@ -33,7 +33,8 @@ router.get('/deployments', authMiddleware, apiRateLimiter, (req, res) => {
 
 router.patch('/deployments/:deploymentId/state', authMiddleware, apiRateLimiter, (req, res) => {
   const { deploymentId } = req.params;
-  const { state, failure_reason, commit_hash } = req.body;
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const { state, failure_reason, commit_hash } = body;
 
   if (!validateDeploymentId(deploymentId)) {
     return res.status(400).json({ message: 'Invalid deployment ID' });
@@ -47,8 +48,7 @@ router.patch('/deployments/:deploymentId/state', authMiddleware, apiRateLimiter,
 
   const validHash = typeof commit_hash === 'string' && /^[a-f0-9]{4,40}$/i.test(commit_hash) ? commit_hash : null;
 
-  const apiKey = req.headers['x-api-key'];
-  if (!apiKey || apiKey !== config.SENTINEL_API_KEY) {
+  if (!req.user || req.user.id !== 0) {
     return res.status(403).json({ message: 'Only pipeline API key can update deployment state' });
   }
 
@@ -66,8 +66,10 @@ router.get('/deployments/:deploymentId/logs', authMiddleware, apiRateLimiter, (r
     return res.status(400).json({ message: 'Invalid deployment ID' });
   }
   try {
+    const dep = deploymentService.read(deploymentId);
+    const secrets = dep ? require('../services/runtimeLogService').getAppSecretValues(dep.repo_name) : [];
     const logs = deploymentLogService.readLogs(deploymentId);
-    res.json({ deployment_id: deploymentId, logs: redactLines(logs) });
+    res.json({ deployment_id: deploymentId, logs: redactLines(logs, secrets) });
   } catch (err) {
     res.status(500).json({ message: 'Failed to read logs' });
   }

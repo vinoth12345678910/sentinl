@@ -24,7 +24,7 @@ function getSystemMetrics() {
 
 function getContainerMetrics() {
   try {
-    const output = execSync('docker stats --no-stream --format "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}" 2>/dev/null || true').toString().trim();
+    const output = execSync('docker stats --no-stream --format "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}" 2>/dev/null || true', { timeout: 3000 }).toString().trim();
     if (!output) return [];
     return output.split('\n').map(line => {
       const parts = line.split('\t');
@@ -44,12 +44,18 @@ function getContainerMetrics() {
 }
 
 function getDeploymentMetrics() {
-  const db = require('../db').getDb();
-  const total = db.prepare('SELECT COUNT(*) as count FROM deployments').get()?.count || 0;
-  const success = db.prepare("SELECT COUNT(*) as count FROM deployments WHERE state = 'SUCCESS'").get()?.count || 0;
-  const failed = db.prepare("SELECT COUNT(*) as count FROM deployments WHERE state LIKE 'FAILED%'").get()?.count || 0;
-  const running = db.prepare("SELECT COUNT(*) as count FROM deployments WHERE state NOT IN ('SUCCESS','FAILED','FAILED_AT_CLONE','FAILED_AT_PREFLIGHT','FAILED_AT_BUILD','FAILED_AT_DEPLOY','FAILED_AT_VERIFY','ROLLED_BACK')").get()?.count || 0;
-  return { total, success, failed, running };
+  const all = require('./deploymentService').listAll();
+  let success = 0;
+  let failed = 0;
+  let running = 0;
+  const terminal = new Set(['SUCCESS', 'ROLLED_BACK', 'REJECTED']);
+  for (const d of all) {
+    const s = d && d.state;
+    if (s === 'SUCCESS') success++;
+    else if (s && s.startsWith('FAILED')) failed++;
+    else if (s && !terminal.has(s)) running++;
+  }
+  return { total: all.length, success, failed, running };
 }
 
 function getAppMetrics() {
@@ -60,7 +66,7 @@ function getAppMetrics() {
 
 function getDiskMetrics() {
   try {
-    const output = execSync('df -k / 2>/dev/null | tail -1').toString().trim();
+    const output = execSync('df -k / 2>/dev/null | tail -1', { timeout: 3000 }).toString().trim();
     const parts = output.split(/\s+/);
     if (parts.length >= 4) {
       return {
@@ -84,7 +90,8 @@ function generatePrometheusMetrics() {
   const lines = [];
 
   function gauge(name, help, value, labels) {
-    const labelStr = labels ? `{${Object.entries(labels).map(([k, v]) => `${k}="${v}"`).join(',')}}` : '';
+    const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+    const labelStr = labels ? `{${Object.entries(labels).map(([k, v]) => `${k}="${esc(v)}"`).join(',')}}` : '';
     lines.push(`# HELP ${METRICS_PREFIX}${name} ${help}`);
     lines.push(`# TYPE ${METRICS_PREFIX}${name} gauge`);
     lines.push(`${METRICS_PREFIX}${name}${labelStr} ${value}`);

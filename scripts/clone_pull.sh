@@ -73,10 +73,10 @@ if [ -d "$PATH_DIR" ]; then
 
     cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
     OUT=$(git_net git fetch origin) || clone_fail "$OUT"
-    OUT=$(git checkout "$BRANCH" 2>&1) || clone_fail "$OUT"
+    OUT=$(git checkout -- "$BRANCH" 2>&1) || clone_fail "$OUT"
     OUT=$(git reset --hard "origin/$BRANCH" 2>&1) || clone_fail "$OUT"
     if [ "$HAS_VALID_HASH" = true ]; then
-        OUT=$(git checkout "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
+        OUT=$(git checkout -- "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
     fi
 
 else
@@ -88,10 +88,10 @@ else
 
     cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE" "The saved code folder is missing"; exit 1; }
     if [ -n "$BRANCH" ]; then
-        git checkout "$BRANCH" >/dev/null 2>&1 || { OUT=$(git checkout -b "$BRANCH" "origin/$BRANCH" 2>&1) || clone_fail "$OUT"; }
+        git checkout -- "$BRANCH" >/dev/null 2>&1 || { OUT=$(git checkout -b "$BRANCH" -- "origin/$BRANCH" 2>&1) || clone_fail "$OUT"; }
     fi
     if [ "$HAS_VALID_HASH" = true ]; then
-        OUT=$(git checkout "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
+        OUT=$(git checkout -- "$COMMIT_HASH" 2>&1) || clone_fail "$OUT"
     fi
 fi
 

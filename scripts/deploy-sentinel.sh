@@ -40,7 +40,7 @@ rsync -a --delete \
     --exclude='.env' \
     --exclude='node_modules' \
     --exclude='logs' \
-    --exclude='data/apps/*.json' \
+    --exclude='data/' \
     --exclude='repos' \
     "$SOURCE_DIR/" "$SENTINEL_HOME/" || {
     log_error "Failed to sync source to $SENTINEL_HOME"

@@ -52,12 +52,19 @@ function dockerPublishedPorts() {
   });
 }
 
+const inFlight = new Set();
+
 async function allocatePort(repoName, { start = START, isPortFree = isFree, publishedPorts = dockerPublishedPorts } = {}) {
   const used = reservedPorts(repoName);
   for (const p of await publishedPorts()) used.add(p);
   for (let port = Math.max(start, START), i = 0; i < MAX_TRIES && port <= 65535; port++, i++) {
-    if (used.has(port)) continue;
-    if (await isPortFree(port)) return port;
+    if (used.has(port) || inFlight.has(port)) continue;
+    inFlight.add(port);
+    if (await isPortFree(port)) {
+      setTimeout(() => inFlight.delete(port), 5000).unref();
+      return port;
+    }
+    inFlight.delete(port);
   }
   throw new Error('No free host port available');
 }

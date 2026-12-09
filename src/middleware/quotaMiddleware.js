@@ -5,8 +5,9 @@ function ensureQuota(userId) {
   let quota = db.prepare('SELECT * FROM quotas WHERE user_id = ?').get(userId);
   if (!quota) {
     const user = db.prepare('SELECT role FROM users WHERE id = ?').get(userId);
-    const maxApps = user && user.role === 'admin' ? 100 : 10;
-    const maxDeploymentsPerDay = user && user.role === 'admin' ? 500 : 50;
+    const role = require('../services/accessService').normalizeRole(user && user.role);
+    const maxApps = role === 'owner' ? 100 : 10;
+    const maxDeploymentsPerDay = role === 'owner' ? 500 : 50;
     db.prepare('INSERT INTO quotas (user_id, max_apps, max_deployments_per_day) VALUES (?, ?, ?)').run(userId, maxApps, maxDeploymentsPerDay);
     quota = db.prepare('SELECT * FROM quotas WHERE user_id = ?').get(userId);
   }
@@ -27,8 +28,10 @@ function checkAppQuota(req, res, next) {
 function checkDeploymentQuota(req, res, next) {
   if (!req.user) return next();
   const quota = ensureQuota(req.user.id);
-  const db = getDb();
-  const today = db.prepare("SELECT COUNT(*) as count FROM deployments WHERE created_at >= datetime('now', 'start of day')").get()?.count || 0;
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const all = require('../services/deploymentService').listAll();
+  const today = all.filter((d) => d && d.created_at && new Date(d.created_at).getTime() >= dayStart.getTime()).length;
   if (today >= quota.max_deployments_per_day) {
     return res.status(429).json({ message: `Daily deployment quota exceeded (max ${quota.max_deployments_per_day})` });
   }

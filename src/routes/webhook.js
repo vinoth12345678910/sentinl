@@ -60,10 +60,14 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
   }
 
   const ref = payload.ref || '';
-  const branch = ref.replace('refs/heads/', '');
-
-  if (!branch) {
+  if (!ref.startsWith('refs/heads/')) {
     logger.log(repoName, 'INFO', '-', 'Ignored non-branch push');
+    return res.status(200).json({ message: 'Ignored non-branch push' });
+  }
+  const branch = ref.slice('refs/heads/'.length);
+
+  if (!branch || branch.startsWith('-') || branch.includes('..') || !/^[A-Za-z0-9._/-]{1,100}$/.test(branch)) {
+    logger.log(repoName, 'INFO', '-', 'Ignored invalid branch ref');
     return res.status(200).json({ message: 'Ignored non-branch push' });
   }
 
@@ -96,11 +100,11 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     if (app && app.previews && app.previews[previewKey]) {
       const prev = app.previews[previewKey];
       logger.log(appName, 'INFO', '-', `Cleaning up preview for ${previewKey} (port ${prev.host_port})`);
-      // Remove nginx config
+      // Remove nginx config and Cloudflare route
       if (prev.domain) {
-        const nginxFile = `sentinel-${prev.domain.replace(/[^a-zA-Z0-9-]/g, '-')}.conf`;
-        require('child_process').exec(`rm -f /etc/nginx/sites-available/${nginxFile} /etc/nginx/sites-enabled/${nginxFile}`);
-        require('child_process').exec('nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true');
+        require('../services/domainService').removePreviewRouting(appName, prev.domain);
+      } else {
+        require('../services/domainService').applyRouting(appName);
       }
       // Remove preview from app config (the container was removed above)
       const previews = app.previews || {};
@@ -169,9 +173,8 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       }
     }
 
-    const deployment = createDeployment({ repo_name: appName, branch: previewKey, commit_hash: commitHash, pusher, timestamp: payload.repository && payload.repository.pushed_at || Date.now().toString() });
-    deploymentService.create(deployment);
-
+    const rawTs = payload.repository && payload.repository.pushed_at ? String(payload.repository.pushed_at) : Date.now().toString();
+    const safeTs = rawTs.replace(/[^0-9A-Za-z_-]/g, '') || Date.now().toString();
     const appCfg = appConfigService.getAppConfig(appName);
 
     let hostPort;
@@ -187,8 +190,13 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       if (!hostPort || hostPort === config.PORT) {
         hostPort = await allocatePort(appName);
         appConfigService.updateAppConfig(appName, { host_port: hostPort });
-        logger.log(appName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
       }
+    }
+
+    const deployment = createDeployment({ repo_name: appName, branch: previewKey, commit_hash: commitHash || 'HEAD', pusher, timestamp: safeTs });
+    deploymentService.create(deployment);
+    if (!isPreview && appCfg && appCfg.host_port !== hostPort) {
+      logger.log(appName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
     }
 
     // Write the env files (production / preview / fork) before the pipeline picks one

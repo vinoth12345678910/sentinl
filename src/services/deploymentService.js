@@ -30,7 +30,11 @@ function read(deploymentId) {
   for (const repo of repos) {
     const deployPath = path.join(reposDir, repo, 'deployments', `${deploymentId}.json`);
     if (fs.existsSync(deployPath)) {
-      return JSON.parse(fs.readFileSync(deployPath, 'utf-8'));
+      try {
+        return JSON.parse(fs.readFileSync(deployPath, 'utf-8'));
+      } catch {
+        return null;
+      }
     }
   }
   return null;
@@ -56,7 +60,12 @@ function updateState(deploymentId, newState, failureReason, commitHash) {
   for (const repo of repos) {
     const deployPath = path.join(reposDir, repo, 'deployments', `${deploymentId}.json`);
     if (fs.existsSync(deployPath)) {
-      const deployment = JSON.parse(fs.readFileSync(deployPath, 'utf-8'));
+      let deployment;
+      try {
+        deployment = JSON.parse(fs.readFileSync(deployPath, 'utf-8'));
+      } catch {
+        return null;
+      }
       deployment.state = newState;
       deployment.updated_at = new Date().toISOString();
       if (failureReason !== undefined && failureReason !== null) {
@@ -85,7 +94,13 @@ function patch(deploymentId, fields) {
   for (const repo of fs.readdirSync(reposDir)) {
     const deployPath = path.join(reposDir, repo, 'deployments', `${deploymentId}.json`);
     if (!fs.existsSync(deployPath)) continue;
-    const deployment = { ...JSON.parse(fs.readFileSync(deployPath, 'utf-8')), ...fields, updated_at: new Date().toISOString() };
+    let existing;
+    try {
+      existing = JSON.parse(fs.readFileSync(deployPath, 'utf-8'));
+    } catch {
+      return null;
+    }
+    const deployment = { ...existing, ...fields, updated_at: new Date().toISOString() };
     writeJson(deployPath, deployment);
     return deployment;
   }
@@ -113,7 +128,7 @@ function listAll() {
 // States a pipeline passes through while it runs. If one has not moved for a long time its process is gone
 // (server restart, crash, kill) and the record would otherwise stay "in progress" forever.
 // CANARY (a rollout that waits on purpose) and AWAITING_APPROVAL (waits for a person) are deliberately not here.
-const RUNNING_STATES = ['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'ROLLBACK_STARTED', 'ROLLING_BACK'];
+const RUNNING_STATES = ['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'HEALTHY', 'SSL_PROVISIONING', 'ROLLBACK_STARTED', 'ROLLING_BACK'];
 
 /** Fails every running deployment idle for more than idleMs. Returns how many were failed. */
 function failStale({ idleMs = 600000, now = Date.now() } = {}) {

@@ -47,9 +47,9 @@ function setCursor(name, value) {
 
 // Link tokens travel in URL paths (rollback links, invites): never keep them.
 const PATH_TOKENS = /(\/(?:rollback-links|rollback|invites?)\/)[^\s/?"']+/gi;
-function clean(line) {
+function clean(line, secretValues = []) {
   const s = String(line || '').replace(/\r$/, '').slice(0, MAX_LINE);
-  return redactLine(s.replace(PATH_TOKENS, '$1[REDACTED]'));
+  return redactLine(s.replace(PATH_TOKENS, '$1[REDACTED]'), secretValues);
 }
 
 function guessLevel(line) {
@@ -119,12 +119,14 @@ function appDirs() {
 }
 
 function collectAppFiles(rows, status) {
+  const { getAppSecretValues } = require('./runtimeLogService');
   for (const app of appDirs()) {
+    const secrets = getAppSecretValues(app);
     for (const [source, file] of [['sentinel', 'sentinel.log'], ['pipeline', 'pipeline.log']]) {
       const { lines } = readNewLines(path.join(config.REPOS_BASE_PATH, app, 'logs', file), `${source}:${app}`);
       for (const l of lines) {
         const p = source === 'sentinel' ? sentinelLine(l) : { at: null, level: guessLevel(l) };
-        rows.push({ at: isoOr(p.at), source, level: p.level, app, message: clean(l) });
+        rows.push({ at: isoOr(p.at), source, level: p.level, app, message: clean(l, secrets) });
       }
     }
   }
@@ -170,17 +172,21 @@ function appOfContainer(name) {
 }
 
 async function collectContainers(rows, status) {
+  const { getAppSecretValues } = require('./runtimeLogService');
   const r = await run(dockerBin(), ['ps', '--format', '{{.Names}}']);
   if (!r.ok) { status.container = { ok: false, reason: (r.err.split('\n')[0] || 'docker not available').slice(0, 200) }; return; }
   const now = Math.floor(Date.now() / 1000);
+  const secretsCache = new Map();
   for (const name of r.out.split('\n').map((s) => s.trim()).filter(Boolean)) {
     const app = appOfContainer(name);
     if (!app || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)) continue; // only Sentinel's apps
+    if (!secretsCache.has(app)) secretsCache.set(app, getAppSecretValues(app));
+    const secrets = secretsCache.get(app);
     const cur = getCursor(`container:${name}`);
     const since = cur && Number.isInteger(cur.until) ? cur.until : now - 300;
     const lr = await run(dockerBin(), ['logs', '--since', String(since), '--until', String(now), '--tail', '500', name]);
     const text = `${lr.out}${lr.err && lr.ok ? lr.err : ''}`;
-    for (const l of text.split('\n').filter((x) => x.trim())) rows.push({ at: new Date().toISOString(), source: 'container', level: guessLevel(l), app, message: clean(l) });
+    for (const l of text.split('\n').filter((x) => x.trim())) rows.push({ at: new Date().toISOString(), source: 'container', level: guessLevel(l), app, message: clean(l, secrets) });
     setCursor(`container:${name}`, { until: now });
   }
   status.container = { ok: true };

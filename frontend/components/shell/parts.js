@@ -70,7 +70,7 @@ export function RoleBadge({ role }) {
 // Status of an app or a deployment, in one consistent set of colors.
 const GOOD = ['up', 'healthy', 'running', 'active', 'deployed', 'success', 'promoted', 'recovered', 'passed']
 const BUSY = ['awaiting_approval', 'rolling out', 'deploying', 'started', 'cloned', 'built', 'verifying', 'rollback_started', 'rolling_back', 'queued', 'building', 'pending', 'promoting', 'starting', 'provisioning', 'ssl_provisioning', 'importing', 'degraded', 'rolled_back']
-const BAD = ['rejected', 'down', 'quarantined', 'failed', 'error', 'crashed', 'aborted', 'not_recovered', 'blocked']
+const BAD = ['rejected', 'down', 'quarantined', 'failed', 'error', 'crashed', 'crashing', 'aborted', 'not_recovered', 'blocked']
 export function StatusBadge({ status, children }) {
   const s = String(status || 'unknown').toLowerCase()
   const variant = GOOD.includes(s) ? 'success' : BUSY.includes(s) ? 'warning' : (BAD.includes(s) || s.startsWith('failed')) ? 'danger' : 'secondary'

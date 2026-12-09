@@ -56,10 +56,14 @@ router.delete('/central', authMiddleware, apiRateLimiter, async (req, res) => {
   } catch (err) { fail(res, err); }
 });
 
+const COOKIE = { httpOnly: true, sameSite: 'lax', maxAge: 10 * 60 * 1000, path: '/central' };
+
 router.post('/central/connect', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     if (!req.user.id) return res.status(400).json({ message: 'Sign in with a local account first' });
-    res.json({ url: central.beginConnect(req.user.id).url });
+    const { state, url } = central.beginConnect(req.user.id);
+    res.cookie('central_state', state, { ...COOKIE, secure: req.secure });
+    res.json({ url });
   } catch (err) { fail(res, err); }
 });
 
@@ -68,8 +72,6 @@ router.delete('/central/connect', authMiddleware, apiRateLimiter, (req, res) => 
   auditLogService.log(req.user, 'central.disconnect', 'user', req.user.id, {});
   res.json({ message: 'Disconnected' });
 });
-
-const COOKIE = { httpOnly: true, sameSite: 'lax', maxAge: 10 * 60 * 1000, path: '/central' };
 
 router.get('/central/start', apiRateLimiter, (req, res) => {
   try {

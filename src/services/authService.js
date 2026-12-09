@@ -15,6 +15,10 @@ function generateAccessToken(user) {
   );
 }
 
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 function generateRefreshToken(user) {
   const token = jwt.sign(
     { id: user.id, username: user.username, jti: crypto.randomBytes(16).toString('hex') },
@@ -24,7 +28,7 @@ function generateRefreshToken(user) {
 
   const db = getDb();
   const expiresAt = new Date(Date.now() + REFRESH_EXPIRY_DAYS * 86400000).toISOString();
-  db.prepare('INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)').run(user.id, token, expiresAt);
+  db.prepare('INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)').run(user.id, hashToken(token), expiresAt);
 
   return token;
 }
@@ -41,7 +45,7 @@ function verifyRefreshToken(token) {
   try {
     const decoded = jwt.verify(token, REFRESH_SECRET);
     const db = getDb();
-    const row = db.prepare('SELECT id FROM refresh_tokens WHERE token = ?').get(token);
+    const row = db.prepare('SELECT id FROM refresh_tokens WHERE token = ? OR token = ?').get(hashToken(token), token);
     if (!row) return null;
     return decoded;
   } catch {
@@ -51,7 +55,7 @@ function verifyRefreshToken(token) {
 
 function revokeRefreshToken(token) {
   const db = getDb();
-  db.prepare('DELETE FROM refresh_tokens WHERE token = ?').run(token);
+  db.prepare('DELETE FROM refresh_tokens WHERE token = ? OR token = ?').run(hashToken(token), token);
 }
 
 function revokeAllUserTokens(userId) {
@@ -64,6 +68,7 @@ function generateApiKey() {
 }
 
 module.exports = {
+  hashToken,
   generateAccessToken,
   generateRefreshToken,
   verifyAccessToken,

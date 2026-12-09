@@ -24,8 +24,10 @@ router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) =>
     if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
-    const { key, value } = req.body;
-    if (!key || value === undefined) return res.status(400).json({ message: 'key and value are required' });
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { key, value } = body;
+    if (typeof key !== 'string' || typeof value !== 'string') return res.status(400).json({ message: 'key and value must be strings' });
+    if (value.length > 10000) return res.status(400).json({ message: 'value exceeds 10000 characters' });
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
       return res.status(400).json({ message: 'Invalid env var name' });
     }
@@ -35,14 +37,18 @@ router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) =>
     const team = require('../services/teamService');
     const isOwnerLike = require('../services/accessService').can(req.user, 'app.deploy.production', repoName);
     const defaultScope = team.getMode() === 'team' ? (isOwnerLike ? 'production' : 'preview') : 'all';
-    const scope = req.body.scope === undefined ? defaultScope : req.body.scope;
+    const scope = body.scope === undefined ? defaultScope : body.scope;
     if (!SCOPES.includes(scope)) return res.status(400).json({ message: `scope must be one of: ${SCOPES.join(', ')}` });
     if (team.getMode() === 'team' && scope !== 'preview' && !isOwnerLike) {
       return res.status(403).json({ message: 'Only an owner can set production variables. Use scope "preview" for your own previews.' });
     }
 
     const db = getDb();
-    const encrypted = encrypt(String(value));
+    const existing = db.prepare('SELECT scope FROM app_env_vars WHERE repo_name = ? AND key = ?').get(repoName, key);
+    if (existing && existing.scope !== 'preview' && team.getMode() === 'team' && !isOwnerLike) {
+      return res.status(403).json({ message: 'Only an owner can modify a production variable' });
+    }
+    const encrypted = encrypt(value);
     db.prepare(`
       INSERT INTO app_env_vars (repo_name, key, value_encrypted, scope) VALUES (?, ?, ?, ?)
       ON CONFLICT(repo_name, key) DO UPDATE SET value_encrypted = ?, scope = ?, updated_at = datetime('now')
@@ -51,7 +57,8 @@ router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) =>
     logger.log(repoName, 'INFO', '-', `Env var ${key} set (${scope})`);
     res.json({ message: 'Env var set', key, scope });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('Set env var error:', err);
+    res.status(500).json({ message: 'Failed to save env var' });
   }
 });
 
@@ -74,7 +81,8 @@ router.get('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) => 
 
     res.json(vars);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('List env vars error:', err);
+    res.status(500).json({ message: 'Failed to list env vars' });
   }
 });
 
@@ -85,11 +93,20 @@ router.delete('/apps/:repoName/env/:key', authMiddleware, apiRateLimiter, (req, 
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
     const db = getDb();
+    const existing = db.prepare('SELECT scope FROM app_env_vars WHERE repo_name = ? AND key = ?').get(repoName, key);
+    if (existing && existing.scope !== 'preview') {
+      const team = require('../services/teamService');
+      const isOwnerLike = require('../services/accessService').can(req.user, 'app.deploy.production', repoName);
+      if (team.getMode() === 'team' && !isOwnerLike) {
+        return res.status(403).json({ message: 'Only an owner can delete a production variable' });
+      }
+    }
     db.prepare('DELETE FROM app_env_vars WHERE repo_name = ? AND key = ?').run(repoName, key);
     logger.log(repoName, 'INFO', '-', `Env var ${key} deleted`);
     res.json({ message: 'Env var deleted' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('Delete env var error:', err);
+    res.status(500).json({ message: 'Failed to delete env var' });
   }
 });
 
@@ -134,12 +151,14 @@ function writeEnvFile(repoName) {
 router.get('/apps/:repoName/env/export', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     const { repoName } = req.params;
+    if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
     const envFile = writeEnvFile(repoName);
     if (!envFile) return res.json({ message: 'No env vars', env_file: null });
-    res.json({ message: 'Env file written', env_file: envFile });
+    res.json({ message: 'Env file written', env_file: path.basename(envFile) });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error('Export env error:', err);
+    res.status(500).json({ message: 'Failed to export env vars' });
   }
 });
 

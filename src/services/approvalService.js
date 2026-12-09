@@ -50,15 +50,19 @@ async function approve({ repoName, deploymentId, user }) {
   const repoUrl = t.repo_url || app.repo_url;
   if (!repoUrl) throw new ApprovalError('CONFLICT', 'The app has no repository URL');
 
+  const approval = { ...dep.approval, decision: 'approved', decided_by: user && user.username ? user.username : 'admin', decided_at: new Date().toISOString() };
+  const started = deploymentService.patch(deploymentId, { state: 'PENDING', approval });
+
   let hostPort = app.host_port;
   if (!hostPort || hostPort === config.PORT) {
-    try { hostPort = await allocatePort(repoName); } catch { throw new ApprovalError('NO_PORT', 'No free port is available on this server'); }
+    try { hostPort = await allocatePort(repoName); } catch {
+      deploymentService.patch(deploymentId, { state: 'AWAITING_APPROVAL', approval: dep.approval });
+      throw new ApprovalError('NO_PORT', 'No free port is available on this server');
+    }
     appConfigService.updateAppConfig(repoName, { host_port: hostPort });
   }
   try { require('../routes/env').writeEnvFiles(repoName); } catch (e) { logger.log(repoName, 'WARN', deploymentId, `Failed to write env files: ${e.message}`); }
 
-  const approval = { ...dep.approval, decision: 'approved', decided_by: user && user.username ? user.username : 'admin', decided_at: new Date().toISOString() };
-  const started = deploymentService.patch(deploymentId, { state: 'PENDING', approval });
   logger.log(repoName, 'INFO', deploymentId, `Production deploy approved by ${approval.decided_by}`);
   pipelineService.trigger(repoName, deploymentId, repoUrl, t.commit_hash || 'HEAD', hostPort,
     app.container_port || 3000, app.health_path || '/health', t.branch || 'main', { envKind: 'production' });

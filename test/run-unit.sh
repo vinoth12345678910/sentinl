@@ -67,6 +67,7 @@ run node test/unit/preview_isolation.test.js
 run bash test/unit/preview_isolation.test.sh
 run node test/unit/quarantine_e2e.test.js
 run node test/unit/chaos_e2e.test.js
+run node test/unit/legacy_bugfix.test.js
 
 echo
 if [ "${#FAILED[@]}" -eq 0 ]; then echo "ALL SUITES PASSED"; exit 0; fi

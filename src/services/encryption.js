@@ -155,7 +155,9 @@ function gcmEncrypt(key, plain) {
   return { iv, tag: c.getAuthTag(), ct };
 }
 function gcmDecrypt(key, iv, tag, ct) {
-  const d = crypto.createDecipheriv(ALGORITHM, key, iv);
+  if (!Buffer.isBuffer(iv) || iv.length !== 12) throw new Error('Invalid IV length');
+  if (!Buffer.isBuffer(tag) || tag.length !== 16) throw new Error('Invalid auth tag length');
+  const d = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: 16 });
   d.setAuthTag(tag);
   return Buffer.concat([d.update(ct), d.final()]);
 }
@@ -183,8 +185,12 @@ function encrypt(text, { version } = {}) {
 function decryptLegacy(encoded) {
   const parts = encoded.split(':');
   if (parts.length !== 3) throw new Error('Invalid encrypted format');
-  const d = crypto.createDecipheriv(ALGORITHM, keyFor(1), Buffer.from(parts[0], 'hex'));
-  d.setAuthTag(Buffer.from(parts[1], 'hex'));
+  const iv = Buffer.from(parts[0], 'hex');
+  const tag = Buffer.from(parts[1], 'hex');
+  if (iv.length !== 12 && iv.length !== 16) throw new Error('Invalid IV length');
+  if (tag.length !== 16) throw new Error('Invalid auth tag length');
+  const d = crypto.createDecipheriv(ALGORITHM, keyFor(1), iv, { authTagLength: 16 });
+  d.setAuthTag(tag);
   let out = d.update(parts[2], 'hex', 'utf-8');
   out += d.final('utf-8');
   touch(1, 'decrypt');

@@ -20,7 +20,7 @@ const auditLogService = require('./auditLogService');
 
 const DOCKER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const DRILL_ID = /^drill-[A-Za-z0-9_-]{1,100}-\d{10,}$/;
-const IN_PROGRESS_STATES = new Set(['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'HEALTHY', 'SSL_PROVISIONING', 'ROLLBACK_STARTED', 'ROLLING_BACK']);
+const IN_PROGRESS_STATES = new Set(['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'HEALTHY', 'SSL_PROVISIONING', 'CANARY', 'ROLLBACK_STARTED', 'ROLLING_BACK']);
 const DEPLOY_FRESH_MS = 20 * 60 * 1000; // an "in progress" deployment older than this is considered abandoned
 const RUNNING_STATUSES = new Set(['killed', 'down']);
 

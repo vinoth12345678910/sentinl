@@ -113,6 +113,17 @@ function verifyChain(expectedHead) {
     checked++;
   }
 
+  if (rows.length > 0 && checked === 0) {
+    return {
+      intact: false,
+      checked: 0,
+      first_broken_id: rows[0].id,
+      reason: 'no chained entries found in audit_log',
+      head_hash: null,
+      head_matches: expectedHead ? false : null,
+    };
+  }
+
   const headMatches = expectedHead ? expectedHead === head : null;
   return {
     intact: headMatches !== false,

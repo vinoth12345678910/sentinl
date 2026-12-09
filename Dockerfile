@@ -64,6 +64,7 @@ RUN sed -i 's/\r$//' scripts/*.sh /usr/local/bin/sentinel-entrypoint \
 # Where things live. Nothing here is a secret: JWT keys, the API key and the webhook secret are generated on the first
 # start and kept in /data/data/secrets.json.
 ENV NODE_ENV=production \
+    ENABLE_MONITORS=0 \
     PORT=3000 \
     REPOS_BASE_PATH=/data/repos \
     DATA_PATH=/data/data \
@@ -75,6 +76,8 @@ ENV NODE_ENV=production \
     NGINX_LISTEN_PORT=8080 \
     NGINX_SITES_AVAILABLE=/data/nginx/sites-available \
     NGINX_SITES_ENABLED=/data/nginx/sites-enabled \
+    NGINX_ERROR_LOG=/data/logs/nginx-error.log \
+    NGINX_ACCESS_LOG=/data/logs/nginx-access.log \
     NGINX_TEST_CMD="nginx -t -c /app/docker/nginx.conf" \
     NGINX_RELOAD_CMD="nginx -s reload -c /app/docker/nginx.conf"
 
@@ -83,4 +86,4 @@ EXPOSE 3000 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD curl -fsS http://localhost:3000/health || exit 1
 
 ENTRYPOINT ["sentinel-entrypoint"]
-CMD ["sh", "-c", "mkdir -p /data/nginx/sites-available /data/nginx/sites-enabled && nginx -c /app/docker/nginx.conf & /app/scripts/start-monitors.sh & exec node server.js"]
+CMD ["sh", "-c", "mkdir -p /data/nginx/sites-available /data/nginx/sites-enabled && (while true; do nginx -g 'daemon off;' -c /app/docker/nginx.conf; sleep 2; done) & (while true; do /app/scripts/start-monitors.sh; sleep 5; done) & exec node server.js"]

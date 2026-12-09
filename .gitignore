@@ -6,6 +6,9 @@ out/
 .env.production
 .env.development
 data/apps/*.json
+data/secrets.json
+data/*.tmp*
+data/backups/
 data/sentinel.db
 data/master.key
 data/keyring.json

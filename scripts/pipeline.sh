@@ -81,9 +81,12 @@ run_step() {
 
 LOCK_FILE="$REPOS_DIR/$REPO_NAME/.deploy.lock"
 CURRENT_TIME=$(date +%s)
+LOCK_ACQUIRED=0
 
 cleanup() {
-    rm -f "$LOCK_FILE"
+    if [ "$LOCK_ACQUIRED" = "1" ]; then
+        rm -f "$LOCK_FILE"
+    fi
 }
 
 trap cleanup EXIT
@@ -118,6 +121,7 @@ fi
     echo "$$"
     echo "$DEPLOYMENT_ID"
 } > "$LOCK_FILE"
+LOCK_ACQUIRED=1
 
 log_info "Stage 1: Cloning/pulling repository"
 run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$DEPLOYMENT_ID" "${GIT_BRANCH:-$BRANCH}" || {
@@ -130,7 +134,7 @@ run_step "Clone/Pull" ./clone_pull.sh "$REPO_NAME" "$REPO_URL" "$COMMIT_HASH" "$
 # block (exit 3, block mode) stops the deploy; a crash of the guard itself never does.
 log_info "Stage 1b: Pre-flight Guard"
 GUARD_RC=0
-run_step "Preflight" ./preflight.sh "$REPO_NAME" "$DEPLOYMENT_ID" || GUARD_RC=$?
+GUARD_ENV_FILE="$ENV_FILE" run_step "Preflight" ./preflight.sh "$REPO_NAME" "$DEPLOYMENT_ID" || GUARD_RC=$?
 if [ "$GUARD_RC" -eq 3 ]; then
     log_error "Pre-flight Guard blocked this deployment — see [GUARD] lines above"
     update_state "FAILED_AT_PREFLIGHT" "Pre-flight Guard found blocking issues (for example committed secrets)"
@@ -326,7 +330,8 @@ sys.stdout.write(json.dumps({
 import os,json,sys
 sys.stdout.write(json.dumps({
     'domain': os.environ['NGINX_DOMAIN'],
-    'ssl': os.environ.get('SSL_ENABLED', '0') == '1'
+    'ssl': os.environ.get('SSL_ENABLED', '0') == '1',
+    'skip_routing': True
 }))
 " 2>/dev/null || echo "")
         if [ -n "$DOMAIN_DATA" ]; then

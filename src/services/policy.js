@@ -37,7 +37,6 @@ const TABLE = [
   // ---- public -------------------------------------------------------------------------------------------------
   ['POST', '/webhook', 'public'],                                   // HMAC-verified inside the route
   ['GET', '/health', 'public'],
-  ['GET', '/metrics', 'public'],
   ['GET', '/api-docs', 'public'],
   ['POST', '/auth/register', 'public'],                             // first user, or a valid invite (see routes/auth.js)
   ['POST', '/auth/login', 'public'],
@@ -67,7 +66,6 @@ const TABLE = [
   ['POST', '/github/device/start', 'auth'],                         // each person connects their own GitHub account
   ['POST', '/github/device/poll', 'auth'],
   ['POST', '/auth/github/disconnect', 'auth'],
-  ['GET', '/monitoring/health', 'auth'],
   ['GET', '/teams', 'auth'],
   ['GET', '/teams/:id', 'auth'],
   ['GET', '/central/status', 'auth'],
@@ -78,6 +76,8 @@ const TABLE = [
   // ---- organization level ---------------------------------------------------------------------------------------
   ['POST', '/apps/import', org('app.create')],
   ['POST', '/projects', org('app.create')],
+  ['GET', '/metrics', org('node.view')],
+  ['GET', '/monitoring/health', org('node.view')],
   ['PATCH', '/projects/:id', org('app.create')],
   ['DELETE', '/projects/:id', org('app.create')],
   ['GET', '/monitoring/containers', org('node.view')],

@@ -25,6 +25,8 @@ function appStatus(repo, deps, incidents24h) {
   if (IN_PROGRESS.includes(latest.state)) return 'deploying';
   const everUp = deps.some((d) => d.state === 'SUCCESS' || d.state === 'ROLLED_BACK');
   if (!everUp) return 'down';
+  const live = safe(() => require('./flightRecorder').inspectContainerState(repo), null);
+  if (live && (live.health === 'crashing' || live.health === 'down')) return live.health;
   // Serving, but something went wrong lately: a crash in the last 24h or a failed latest deploy (old version still up).
   if (incidents24h > 0 || /^FAILED/.test(latest.state)) return 'degraded';
   return 'up';

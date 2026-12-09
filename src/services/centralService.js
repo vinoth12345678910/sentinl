@@ -24,8 +24,15 @@ function configuredCentral() { return (process.env.SENTINEL_CENTRAL_URL || setti
 function isLinked() { return !!(settings.get(K.id) && settings.get(K.key)); }
 
 function cleanUrl(raw) {
-  const u = String(raw || '').trim().replace(/\/+$/, '');
-  return /^https?:\/\/[^\s/]+(:\d+)?$/.test(u) ? u : null;
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.username || u.password || u.pathname !== '/' && u.pathname !== '' || u.search || u.hash) return null;
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The address people reach this server on (what the control plane redirects back to). */
@@ -59,6 +66,7 @@ async function call(method, base, path, { body, auth } = {}) {
       method,
       headers: { 'content-type': 'application/json', ...(auth ? { authorization: `Bearer ${auth}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
   } catch (err) { throw new CentralError('CENTRAL', `Cannot reach the central account service at ${base}: ${err.message}`); }
@@ -148,7 +156,7 @@ function finishCallback({ token: loginToken, linkToken, state, cookieState }) {
   if (!isLinked()) throw new CentralError('NOT_LINKED', 'This server is not linked to a central account');
   const entry = states.get(state);
   if (!entry || entry.exp < Date.now()) throw new CentralError('STATE', 'This sign-in attempt expired. Start again.');
-  if (entry.intent === 'login' && cookieState !== state) throw new CentralError('STATE', 'This sign-in was started in another browser. Start again.');
+  if (cookieState !== state) throw new CentralError('STATE', 'This sign-in was started in another browser. Start again.');
   states.delete(state); // one attempt, one callback
   const t = entry.intent === 'link' ? linkToken : loginToken;
   const r = token.check(t, { publicKey: settings.get(K.key), audience: settings.get(K.id), purpose: entry.intent, state });

@@ -24,7 +24,7 @@ function Fact({ label, children }) {
 export default function DeploymentDetailPage() {
   useGuard()
   const router = useRouter()
-  const name = router.query.name ? decodeURIComponent(router.query.name) : ''
+  const name = typeof router.query.name === 'string' ? router.query.name : ''
   const id = router.query.id || ''
   const [dep, setDep] = useState(undefined)
   const [logs, setLogs] = useState([])
