@@ -38,6 +38,34 @@ const DEFAULT_HOURS = 24;
 const MAX_HOURS = 168;
 const START_TIMEOUT_MS = Number(process.env.TUNNEL_START_TIMEOUT_MS) || 30000;
 const MAX_RESTARTS = 3;
+// A new quick-tunnel address does not answer at the moment cloudflared prints it: its name is not found yet (and a
+// resolver that asks too early keeps that answer for a while), and Cloudflare answers 530 until the tunnel is registered.
+// So the address is shown only once it responds. TUNNEL_REACH_TIMEOUT_MS=0 switches the check off.
+const REACH_TIMEOUT_MS = process.env.TUNNEL_REACH_TIMEOUT_MS !== undefined ? Number(process.env.TUNNEL_REACH_TIMEOUT_MS) : 40000;
+const REACH_FIRST_DELAY_MS = 4000;
+const REACH_INTERVAL_MS = 2000;
+const LAUNCH_DEADLINE_MS = 55000; // the API call that starts a tunnel must finish inside the request timeout (60s)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Waits until the public address answers. true = it answered, false = it did not within timeoutMs, null = not checked.
+ * Any answer from the person's app counts (even a 404 or 500: the address works). Cloudflare's 530 means "no tunnel
+ * registered yet", and a failed lookup means "name not found yet": both mean keep waiting.
+ */
+async function waitUntilReachable(url, { timeoutMs = REACH_TIMEOUT_MS, intervalMs = REACH_INTERVAL_MS, firstDelayMs = REACH_FIRST_DELAY_MS, fetchImpl = fetch } = {}) {
+  if (!(timeoutMs > 0)) return null;
+  const deadline = Date.now() + timeoutMs;
+  await sleep(Math.min(firstDelayMs, timeoutMs)); // do not ask too early
+  for (;;) {
+    try {
+      const r = await fetchImpl(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      if (r && r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(() => {});
+      if (r && r.status !== 530) return true;
+    } catch { /* name not found yet, or the connection failed: try again */ }
+    if (Date.now() >= deadline) return false;
+    await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
+  }
+}
 const NOTE = 'Quick tunnels are for demos and testing: the address changes every time the tunnel starts and there is no uptime promise. For a stable address, use a free Cloudflare account and your own domain (a named tunnel).';
 
 const procs = new Map(); // repo -> { child, timer, restarts, stopping }
@@ -120,6 +148,8 @@ function launch(repo, state) {
     procs.set(repo, entry);
     let done = false;
     let tail = '';
+    let seenUrl = false;
+    const startedAt = Date.now();
     const finish = (r) => { if (!done) { done = true; resolve(r); } };
     const onData = (buf) => {
       const text = buf.toString();
@@ -130,7 +160,13 @@ function launch(repo, state) {
         }
       } else {
         const m = URL_RE.exec(text) || URL_RE.exec(tail);
-        if (m) finish({ ok: true, url: m[0], pid: child.pid });
+        if (m && !seenUrl) {
+          seenUrl = true;
+          // Show the address only once it answers (bounded, so starting a tunnel never hangs).
+          const left = Math.max(0, Math.min(REACH_TIMEOUT_MS, LAUNCH_DEADLINE_MS - (Date.now() - startedAt)));
+          waitUntilReachable(m[0], { timeoutMs: left })
+            .then((reachable) => finish({ ok: true, url: m[0], pid: child.pid, reachable }), () => finish({ ok: true, url: m[0], pid: child.pid, reachable: null }));
+        }
       }
     };
     child.stdout.on('data', onData);
@@ -140,7 +176,7 @@ function launch(repo, state) {
       finish({ ok: false, error: `cloudflared exited (${code}) before connecting${tail ? `: ${tail.trim().split('\n').pop().slice(0, 200)}` : ''}` });
       onExit(repo, entry, code);
     });
-    setTimeout(() => finish({ ok: false, error: isNamed ? 'cloudflared did not connect within 30 seconds (check your token)' : 'cloudflared did not give an address within 30 seconds' }), START_TIMEOUT_MS).unref();
+    setTimeout(() => { if (!seenUrl) finish({ ok: false, error: isNamed ? 'cloudflared did not connect within 30 seconds (check your token)' : 'cloudflared did not give an address within 30 seconds' }); }, START_TIMEOUT_MS).unref();
   });
 }
 
@@ -175,7 +211,7 @@ async function bringUp(repo, state, user) {
     saveState(repo, failed);
     return failed;
   }
-  const up = { ...state, status: 'running', url: r.url, pid: r.pid, error: null, url_since: now.toISOString() };
+  const up = { ...state, status: 'running', url: r.url, pid: r.pid, error: null, url_since: now.toISOString(), reachable: r.reachable === undefined ? null : r.reachable };
   saveState(repo, up);
   const p = procs.get(repo);
   if (p && state.expires_at) {
@@ -306,6 +342,8 @@ async function status(repo) {
     mode: s.mode || 'quick', has_token: Boolean(s.token_encrypted), public_url: s.public_url || null,
     local_service_url: cfg.host_port ? `http://${process.env.HEALTH_HOST || '127.0.0.1'}:${cfg.host_port}` : null,
     enabled: !!s.enabled && st !== 'stopped', status: st, url: st === 'running' ? s.url : null,
+    // reachable: true = the address answered; false = it was created but did not answer yet (give it a minute); null = not checked
+    reachable: st === 'running' && s.reachable !== undefined ? s.reachable : null,
     started_at: s.started_at || null, expires_at: s.expires_at || null, hours: s.hours || DEFAULT_HOURS,
     via: s.target ? s.target.via : null, error: s.error || null, stop_reason: s.stop_reason || null,
     note: NOTE,
@@ -343,4 +381,4 @@ async function startAll() {
 
 function stopAllForShutdown() { for (const repo of [...procs.keys()]) kill(repo); }
 
-module.exports = { TunnelError, start, stop, setPublicUrl, status, publicUrl, startAll, stopAllForShutdown, checkAvailable, NOTE, URL_RE };
+module.exports = { TunnelError, start, stop, setPublicUrl, status, publicUrl, startAll, stopAllForShutdown, checkAvailable, waitUntilReachable, NOTE, URL_RE };

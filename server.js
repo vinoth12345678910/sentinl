@@ -67,20 +67,8 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 
 function cleanupStaleDeployments() {
   try {
-    const deploymentService = require('./src/services/deploymentService');
-    const PIPELINE_TIMEOUT_MS = 600000;
-    const now = Date.now();
-    const all = deploymentService.listAll();
-    let cleaned = 0;
-    for (const dep of all) {
-      if (dep.state === 'PENDING' || dep.state === 'STARTED') {
-        const age = now - new Date(dep.created_at).getTime();
-        if (age > PIPELINE_TIMEOUT_MS) {
-          deploymentService.updateState(dep.deployment_id, 'FAILED_AT_SPAWN', 'timed out (no pipeline activity)');
-          cleaned++;
-        }
-      }
-    }
+    // A pipeline is killed after 10 minutes, so a deployment idle for 15 in any running stage has lost its process.
+    const cleaned = require('./src/services/deploymentService').failStale({ idleMs: 15 * 60000 });
     if (cleaned > 0) {
       console.log(`Cleaned ${cleaned} stale deployment(s)`);
     }

@@ -212,7 +212,7 @@ router.post('/apps/import', authMiddleware, apiRateLimiter, async (req, res) => 
     if (!repo_name || !repo_url) return res.status(400).json({ message: 'repo_name and repo_url are required' });
     if (!validateRepoName(repo_name)) return res.status(400).json({ message: 'Invalid repository name' });
     const fullName = teamService.fullNameFromUrl(repo_url);
-    if (!fullName) return res.status(400).json({ message: 'repo_url must be a link like https://github.com/owner/repo' });
+    if (!fullName) return res.status(400).json({ message: 'The repository URL must be a link like https://github.com/owner/repo' });
     if (build_command || start_command) {
       return res.status(400).json({ message: 'Sentinel builds from your repository\'s Dockerfile, so build and start commands are not used. Put them in the Dockerfile.' });
     }

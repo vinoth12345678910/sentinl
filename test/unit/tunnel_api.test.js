@@ -32,7 +32,7 @@ Object.assign(process.env, {
   REPOS_BASE_PATH: REPOS, DATA_PATH: DATA, SCRIPTS_PATH: path.resolve(__dirname, '../../scripts'),
   GITHUB_WEBHOOK_SECRET: 'x', SENTINEL_API_KEY: 'test-key-aaaaaaaaaaaaaaaa', API_RATE_LIMIT_MAX: '100000',
   ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef',
-  CLOUDFLARED_BIN: FAKE, TUNNEL_START_TIMEOUT_MS: '5000',
+  CLOUDFLARED_BIN: FAKE, TUNNEL_START_TIMEOUT_MS: '5000', TUNNEL_REACH_TIMEOUT_MS: '0', // the fake address cannot resolve
 });
 
 const { getDb } = require('../../src/db');

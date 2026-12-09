@@ -64,7 +64,7 @@ export default function LoginPage() {
     if (!signupOpen) { setError('Sign-up is by invitation. Ask the owner of your organization for an invite link.'); return }
     if (!username || !email || !password || !confirm) { setError('Please fill in all fields.'); return }
     if (password !== confirm) { setError('Passwords do not match.'); return }
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return }
+    if (password.length < 8) { setError('Password must be at least 8 characters.'); return } // the server's rule too
     setLoading(true)
     try {
       const ok = await register(username, email, password)
@@ -188,7 +188,7 @@ export default function LoginPage() {
                   {!isLogin && (
                     <Field label="Email" type="email" autoComplete="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                   )}
-                  <Field label="Password" type="password" autoComplete={isLogin ? 'current-password' : 'new-password'} placeholder={isLogin ? 'Your password' : 'At least 6 characters'} value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <Field label="Password" type="password" autoComplete={isLogin ? 'current-password' : 'new-password'} placeholder={isLogin ? 'Your password' : 'At least 8 characters'} value={password} onChange={(e) => setPassword(e.target.value)} />
                   {!isLogin && (
                     <Field label="Confirm password" type="password" autoComplete="new-password" placeholder="Type it again" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                   )}

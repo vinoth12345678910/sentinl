@@ -150,6 +150,11 @@ export default function PublicUrl({ repoName }) {
                 </div>
               </form>
             ) : <p className="text-sm">Named Cloudflare tunnel connected.</p>}
+            {s.url && s.reachable === false && (
+              <p className="text-sm text-muted-foreground" role="status">
+                The address was created but has not answered yet. A new address can take a minute to appear, so try it again shortly.
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               Connected since {formatDate(s.started_at)}
               {s.mode === 'named'

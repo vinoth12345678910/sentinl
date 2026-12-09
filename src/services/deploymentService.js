@@ -7,11 +7,18 @@ function getDeploymentDir(repoName) {
   return path.join(config.REPOS_BASE_PATH, repoName, 'deployments');
 }
 
+// Write to a temp file and rename it into place, so a reader (the dashboard, a pipeline script) never sees half a record.
+function writeJson(filePath, value) {
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.renameSync(tmp, filePath);
+}
+
 function create(deployment) {
   const dir = getDeploymentDir(deployment.repo_name);
   fs.mkdirSync(dir, { recursive: true });
   const filePath = path.join(dir, `${deployment.deployment_id}.json`);
-  fs.writeFileSync(filePath, JSON.stringify(deployment, null, 2));
+  writeJson(filePath, deployment);
   logger.log(deployment.repo_name, 'INFO', deployment.deployment_id, 'Deployment record created');
   return deployment;
 }
@@ -58,7 +65,7 @@ function updateState(deploymentId, newState, failureReason, commitHash) {
       if (commitHash) {
         deployment.commit_hash = commitHash;
       }
-      fs.writeFileSync(deployPath, JSON.stringify(deployment, null, 2));
+      writeJson(deployPath, deployment);
       logger.log(deployment.repo_name, 'INFO', deploymentId, `State updated to ${newState}${failureReason ? `: ${failureReason}` : ''}`);
 
       if (isFailureState(newState)) {
@@ -79,7 +86,7 @@ function patch(deploymentId, fields) {
     const deployPath = path.join(reposDir, repo, 'deployments', `${deploymentId}.json`);
     if (!fs.existsSync(deployPath)) continue;
     const deployment = { ...JSON.parse(fs.readFileSync(deployPath, 'utf-8')), ...fields, updated_at: new Date().toISOString() };
-    fs.writeFileSync(deployPath, JSON.stringify(deployment, null, 2));
+    writeJson(deployPath, deployment);
     return deployment;
   }
   return null;
@@ -95,12 +102,31 @@ function listAll() {
     if (!fs.existsSync(deployDir)) continue;
     const files = fs.readdirSync(deployDir).filter(f => f.endsWith('.json'));
     for (const file of files) {
-      const content = fs.readFileSync(path.join(deployDir, file), 'utf-8');
-      all.push(JSON.parse(content));
+      // One damaged file must not take the whole list (and the stale-deployment sweep) down.
+      try { all.push(JSON.parse(fs.readFileSync(path.join(deployDir, file), 'utf-8'))); } catch { /* skip it */ }
     }
   }
   all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   return all;
+}
+
+// States a pipeline passes through while it runs. If one has not moved for a long time its process is gone
+// (server restart, crash, kill) and the record would otherwise stay "in progress" forever.
+// CANARY (a rollout that waits on purpose) and AWAITING_APPROVAL (waits for a person) are deliberately not here.
+const RUNNING_STATES = ['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'ROLLBACK_STARTED', 'ROLLING_BACK'];
+
+/** Fails every running deployment idle for more than idleMs. Returns how many were failed. */
+function failStale({ idleMs = 600000, now = Date.now() } = {}) {
+  let failed = 0;
+  for (const dep of listAll()) {
+    if (!RUNNING_STATES.includes(dep.state)) continue;
+    const idle = now - new Date(dep.updated_at || dep.created_at).getTime();
+    if (!(idle > idleMs)) continue;
+    const state = dep.state === 'PENDING' || dep.state === 'STARTED' ? 'FAILED_AT_SPAWN' : 'FAILED';
+    updateState(dep.deployment_id, state, `timed out (no pipeline activity in state ${dep.state})`);
+    failed++;
+  }
+  return failed;
 }
 
 function listByApp(repoName) {
@@ -114,4 +140,4 @@ function listByApp(repoName) {
   return deployments;
 }
 
-module.exports = { create, read, updateState, patch, listAll, listByApp };
+module.exports = { create, read, updateState, patch, listAll, listByApp, failStale, RUNNING_STATES };

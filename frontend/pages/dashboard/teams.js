@@ -66,7 +66,7 @@ export default function TeamsPage() {
             </DialogHeader>
             <div className="grid gap-2">
               <Label htmlFor="team-name">Name</Label>
-              <Input id="team-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Platform" />
+              <Input id="team-name" autoFocus maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder="Platform" />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
