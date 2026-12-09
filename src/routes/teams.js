@@ -23,16 +23,24 @@ router.post('/teams', authMiddleware, requireRole('admin'), apiRateLimiter, (req
   }
 });
 
+// Owners (and the admin API key) see every team. Everyone else sees only the teams they belong to: a team lists people's
+// emails and projects, which other roles have no business reading (a viewer could otherwise read all of it).
+function seesAllTeams(user) {
+  return user.id === 0 || require('../services/accessService').normalizeRole(user.role) === 'owner';
+}
+
 router.get('/teams', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     const db = getDb();
+    const all = seesAllTeams(req.user);
     const teams = db.prepare(`
       SELECT t.*, COUNT(tm.id) as member_count
       FROM teams t
       LEFT JOIN team_members tm ON tm.team_id = t.id
+      ${all ? '' : 'WHERE t.id IN (SELECT team_id FROM team_members WHERE user_id = ?)'}
       GROUP BY t.id
       ORDER BY t.name
-    `).all();
+    `).all(...(all ? [] : [req.user.id]));
     res.json(teams);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -43,7 +51,11 @@ router.get('/teams/:id', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     const db = getDb();
     const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(req.params.id);
-    if (!team) return res.status(404).json({ message: 'Team not found' });
+    const all = seesAllTeams(req.user);
+    // A team you are not in looks the same as a team that does not exist.
+    if (!team || (!all && !db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?').get(team.id, req.user.id))) {
+      return res.status(404).json({ message: 'Team not found' });
+    }
 
     team.members = db.prepare(`
       SELECT u.id, u.username, u.email, u.role, tm.role as team_role
@@ -52,11 +64,12 @@ router.get('/teams/:id', authMiddleware, apiRateLimiter, (req, res) => {
       WHERE tm.team_id = ?
     `).all(req.params.id);
 
+    // Inside a team a member sees the people, but only the projects they own themselves (as GET /projects/:id does).
     team.projects = db.prepare(`
       SELECT p.* FROM team_projects tp
       JOIN projects p ON p.id = tp.project_id
-      WHERE tp.team_id = ?
-    `).all(req.params.id);
+      WHERE tp.team_id = ? ${all ? '' : 'AND p.user_id = ?'}
+    `).all(...(all ? [req.params.id] : [req.params.id, req.user.id]));
 
     res.json(team);
   } catch (err) {
