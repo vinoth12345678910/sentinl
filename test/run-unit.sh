@@ -39,6 +39,7 @@ run bash test/unit/canary_scripts.test.sh
 run node test/unit/trail_api.test.js
 run node test/unit/keys_api.test.js
 run node test/unit/tunnel_api.test.js
+run node test/unit/tunnel_reachable.test.js
 run node test/unit/nodelogs.test.js
 run node test/unit/audit_scan.test.js
 run node test/unit/overview.test.js
