@@ -29,6 +29,7 @@ run node test/unit/auditChain.test.js
 run node test/unit/crash_alert_e2e.test.js
 run node test/unit/rbac_policy.test.js
 run node test/unit/rbac_api.test.js
+run node test/unit/teams_scope.test.js
 run node test/unit/canary_traffic.test.js
 run node test/unit/canary_service.test.js
 run node test/unit/canary_api.test.js
