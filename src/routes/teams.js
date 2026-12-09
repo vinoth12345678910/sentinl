@@ -4,6 +4,7 @@ const requireRole = require('../middleware/requireRole');
 const { getDb } = require('../db');
 const auditLogService = require('../services/auditLogService');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
+const { cleanName, cleanDescription } = require('../middleware/validateInput');
 
 const router = express.Router();
 
@@ -17,8 +18,12 @@ function fail(res, err) {
 
 router.post('/teams', authMiddleware, requireRole('admin'), apiRateLimiter, (req, res) => {
   try {
-    const { name, description } = req.body;
-    if (!name) return res.status(400).json({ message: 'Team name is required' });
+    const n = cleanName(req.body && req.body.name, 'Team name');
+    if (!n.ok) return res.status(400).json({ message: n.message });
+    const d = cleanDescription(req.body.description, 'Team description');
+    if (!d.ok) return res.status(400).json({ message: d.message });
+    const name = n.value;
+    const description = d.value;
     const db = getDb();
     const existing = db.prepare('SELECT id FROM teams WHERE name = ?').get(name);
     if (existing) return res.status(409).json({ message: 'Team already exists' });
@@ -90,10 +95,17 @@ router.patch('/teams/:id', authMiddleware, requireRole('admin'), apiRateLimiter,
     const db = getDb();
     const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(req.params.id);
     if (!team) return res.status(404).json({ message: 'Team not found' });
-    const { name, description } = req.body;
     const updates = {};
-    if (name !== undefined) updates.name = name;
-    if (description !== undefined) updates.description = description;
+    if (req.body.name !== undefined) {
+      const n = cleanName(req.body.name, 'Team name');
+      if (!n.ok) return res.status(400).json({ message: n.message });
+      updates.name = n.value;
+    }
+    if (req.body.description !== undefined) {
+      const d = cleanDescription(req.body.description, 'Team description');
+      if (!d.ok) return res.status(400).json({ message: d.message });
+      updates.description = d.value;
+    }
     if (Object.keys(updates).length === 0) return res.json(team);
     updates.updated_at = new Date().toISOString();
     const sets = Object.keys(updates).map(k => `${k} = ?`).join(', ');

@@ -2,6 +2,7 @@ const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const { getDb } = require('../db');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
+const { cleanName, cleanDescription } = require('../middleware/validateInput');
 
 const router = express.Router();
 
@@ -15,10 +16,12 @@ function fail(res, err) {
 
 router.post('/projects', authMiddleware, apiRateLimiter, (req, res) => {
   try {
-    const { name, description } = req.body;
-    if (!name || typeof name !== 'string') {
-      return res.status(400).json({ message: 'Project name is required' });
-    }
+    const n = cleanName(req.body && req.body.name, 'Project name');
+    if (!n.ok) return res.status(400).json({ message: n.message });
+    const d = cleanDescription(req.body.description, 'Project description');
+    if (!d.ok) return res.status(400).json({ message: d.message });
+    const name = n.value;
+    const description = d.value;
     const db = getDb();
     const existing = db.prepare('SELECT id FROM projects WHERE name = ? AND user_id = ?').get(name, req.user.id);
     if (existing) {
@@ -65,12 +68,19 @@ router.get('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
 router.patch('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     const db = getDb();
-    const { name, description } = req.body;
     const project = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
     if (!project) return res.status(404).json({ message: 'Project not found' });
     const updates = {};
-    if (name !== undefined) updates.name = name;
-    if (description !== undefined) updates.description = description;
+    if (req.body.name !== undefined) {
+      const n = cleanName(req.body.name, 'Project name');
+      if (!n.ok) return res.status(400).json({ message: n.message });
+      updates.name = n.value;
+    }
+    if (req.body.description !== undefined) {
+      const d = cleanDescription(req.body.description, 'Project description');
+      if (!d.ok) return res.status(400).json({ message: d.message });
+      updates.description = d.value;
+    }
     updates.updated_at = new Date().toISOString();
     const sets = Object.keys(updates).map(k => `${k} = ?`).join(', ');
     db.prepare(`UPDATE projects SET ${sets} WHERE id = ?`).run(...Object.values(updates), req.params.id);
