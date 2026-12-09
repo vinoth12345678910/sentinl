@@ -52,7 +52,8 @@ router.get('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     return res.status(404).json({ message: 'App not found' });
   }
   const config = appConfigService.getAppConfig(repoName);
-  if (config) config.status = latestDeploymentStatus(repoName);
+  if (!config) return res.status(404).json({ message: 'App not found' });
+  config.status = latestDeploymentStatus(repoName);
   res.json(config);
 });
 

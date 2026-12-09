@@ -157,6 +157,18 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       return res.status(202).json({ deployment_id: request.deployment_id, state: request.state, is_preview: false, message: 'Waiting for an owner to approve' });
     }
 
+    // GitHub redelivers (its Redeliver button, or a retry after a slow reply). While the same commit is still being
+    // deployed on this branch, that is the same push: answer with the running deployment instead of starting a second
+    // pipeline. Once it has finished or failed, a redelivery is allowed to deploy again (that is how a retry works).
+    if (commitHash) {
+      const running = deploymentService.listByApp(appName).find((d) =>
+        d.branch === previewKey && d.commit_hash === commitHash && deploymentService.RUNNING_STATES.includes(d.state));
+      if (running) {
+        logger.log(appName, 'INFO', running.deployment_id, 'Duplicate webhook ignored: this commit is already deploying');
+        return res.status(200).json({ deployment_id: running.deployment_id, is_preview: isPreview, fork, duplicate: true });
+      }
+    }
+
     const deployment = createDeployment({ repo_name: appName, branch: previewKey, commit_hash: commitHash, pusher, timestamp: payload.repository && payload.repository.pushed_at || Date.now().toString() });
     deploymentService.create(deployment);
 

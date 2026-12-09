@@ -132,7 +132,8 @@ app.get('/admin/security', (req, res) => res.sendFile(path.join(frontendOut, 'ad
 app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit.html')));
 app.get('/admin/trail', (req, res) => res.sendFile(path.join(frontendOut, 'admin/trail.html')));
 app.get('/admin/keys', (req, res) => res.sendFile(path.join(frontendOut, 'admin/keys.html')));
-app.get('/admin/domain', (req, res) => res.sendFile(path.join(frontendOut, 'admin/domain.html')));
+app.get('/admin/central', (req, res) => res.sendFile(path.join(frontendOut, 'admin/central.html')));
+app.get('/admin/domain',(req, res) => res.sendFile(path.join(frontendOut, 'admin/domain.html')));
 app.get('/admin/nodelogs', (req, res) => res.sendFile(path.join(frontendOut, 'admin/nodelogs.html')));
 app.get('/admin/audit-scan', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit-scan.html')));
 
