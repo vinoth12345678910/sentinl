@@ -1,7 +1,7 @@
 // One app. Five tabs: Overview, Deployments, Logs, Pre-flight and Settings (which has its own side menu).
 // ?tab=<id> opens a tab and ?section=<id> a settings section (alert links and the Failure Playbook use them);
 // the old one-tab-per-feature ids (env, versions, autopsies, …) still work. ?key= prefills Environment.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -273,7 +273,7 @@ function Detail({ label, children }) {
 
 export default function AppDetailPage() {
   useGuard()
-  const { can } = useAuth() // what this person's role allows (the server enforces it as well)
+  const { can, access, refreshAccess } = useAuth() // what this person's role allows (the server enforces it as well)
   const router = useRouter()
   const name = router.query.name ? decodeURIComponent(router.query.name) : ''
   const [app, setApp] = useState(undefined)
@@ -311,6 +311,17 @@ export default function AppDetailPage() {
     loadCrashes()
     loadDeployments()
   }, [name, loadDeployments, loadCrashes])
+
+  // The permissions list is loaded at sign-in. If this app loaded but is not in it (it was just created, or someone
+  // just gave access), reload the list once instead of showing a read-only page until the next refresh.
+  const reloadedAccessFor = useRef('')
+  useEffect(() => {
+    if (!app || !access || !name) return
+    if (access.apps && access.apps[name]) return
+    if (reloadedAccessFor.current === name) return
+    reloadedAccessFor.current = name
+    refreshAccess()
+  }, [app, access, name, refreshAccess])
 
   // While a deploy is running, refresh every few seconds so the page follows it.
   const latest = deployments[0]

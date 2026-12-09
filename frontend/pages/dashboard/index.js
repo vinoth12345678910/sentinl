@@ -201,7 +201,7 @@ export default function DashboardPage() {
                     <div className="flex items-baseline gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm">
                         <span className="font-medium">{e.user}</span>{' '}
-                        <span className="text-muted-foreground">{(describe(e.action) || e.action).replace(/^./, ch => ch.toLowerCase())}</span>
+                        <span className="text-muted-foreground">{describe(e.action) ? describe(e.action).replace(/^./, ch => ch.toLowerCase()) : e.action}</span>
                         {e.app && <span className="font-medium"> · {e.app}</span>}
                       </span>
                       {RESULT[e.result] && <Badge variant={RESULT[e.result][0]}>{RESULT[e.result][1]}</Badge>}

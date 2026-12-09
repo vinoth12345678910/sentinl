@@ -24,5 +24,8 @@ const ROUTES = [
   [/\/quarantine/, 'Quarantined an app'], [/\/chaos/, 'Ran a recovery drill'], [/^POST .*\/preflight$/, 'Ran a pre-flight scan'],
   [/^POST .*\/audit-scan$/, 'Ran the security audit'], [/\/keys\/rotate$/, 'Rotated the master key'], [/^POST \/apps$|\/import$/, 'Added an app'],
   [/^DELETE \/apps\/[^/]+$/, 'Deleted an app'], [/^POST .*\/domains/, 'Added a domain'],
+  // Failed or unnamed attempts are recorded as the bare request.
+  [/^POST \/auth\/login$/, 'Tried to sign in'], [/^POST \/auth\/register$/, 'Tried to create an account'],
+  [/^POST \/auth\/logout$/, 'Signed out'], [/^POST \/auth\/refresh$/, 'Renewed a session'],
 ]
 export const describe = (action) => NAMED[action] || (ROUTES.find(([re]) => re.test(action)) || [])[1] || null

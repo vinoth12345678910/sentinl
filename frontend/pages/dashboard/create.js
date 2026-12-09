@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import api from '@/lib/api'
-import { useGuard } from '@/lib/AuthContext'
+import { useGuard, useAuth } from '@/lib/AuthContext'
 
 const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }]
 
@@ -26,6 +26,7 @@ function Field({ id, label, hint, ...props }) {
 
 export default function CreatePage() {
   useGuard()
+  const { refreshAccess } = useAuth()
   const router = useRouter()
   const [f, setF] = useState({ name: '', repo: '', branch: '', port: '3000', health: '/health' })
   const [env, setEnv] = useState([{ key: '', value: '' }])
@@ -52,6 +53,8 @@ export default function CreatePage() {
         health_path: f.health.trim() || '/health',
         env: Object.keys(vars).length ? vars : undefined,
       })
+      // The person's permissions list the apps they can reach; reload it so the new app's page is not read-only.
+      await refreshAccess()
       router.push(`/dashboard/apps/${encodeURIComponent(name)}`)
     } catch (err) { setError(err.message || 'Could not create the app.') } finally { setBusy(false) }
   }

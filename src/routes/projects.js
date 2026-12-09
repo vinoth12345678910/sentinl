@@ -5,6 +5,14 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
+// A database error must never reach the caller as text (it names tables and columns). A taken name is the caller's
+// mistake (409); anything else is ours (500, generic; the details stay in the server log).
+function fail(res, err) {
+  if (/UNIQUE constraint failed/i.test(String(err && err.message))) return res.status(409).json({ message: 'Project already exists' });
+  console.error('project route error:', err);
+  return res.status(500).json({ message: 'Internal server error' });
+}
+
 router.post('/projects', authMiddleware, apiRateLimiter, (req, res) => {
   try {
     const { name, description } = req.body;
@@ -20,7 +28,7 @@ router.post('/projects', authMiddleware, apiRateLimiter, (req, res) => {
     const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid);
     res.status(201).json(project);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -37,7 +45,7 @@ router.get('/projects', authMiddleware, apiRateLimiter, (req, res) => {
     `).all(req.user.id);
     res.json(projects);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -50,7 +58,7 @@ router.get('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
     project.apps = apps;
     res.json(project);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -69,7 +77,7 @@ router.patch('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
     const updated = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -82,7 +90,7 @@ router.delete('/projects/:id', authMiddleware, apiRateLimiter, (req, res) => {
     db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
     res.json({ message: 'Project deleted' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 

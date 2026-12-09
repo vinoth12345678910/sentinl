@@ -7,6 +7,14 @@ const { apiRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
+// A database error must never reach the caller as text (it names tables and columns). A taken name is the caller's
+// mistake (409); anything else is ours (500, generic; the details stay in the server log).
+function fail(res, err) {
+  if (/UNIQUE constraint failed/i.test(String(err && err.message))) return res.status(409).json({ message: 'Team already exists' });
+  console.error('team route error:', err);
+  return res.status(500).json({ message: 'Internal server error' });
+}
+
 router.post('/teams', authMiddleware, requireRole('admin'), apiRateLimiter, (req, res) => {
   try {
     const { name, description } = req.body;
@@ -19,7 +27,7 @@ router.post('/teams', authMiddleware, requireRole('admin'), apiRateLimiter, (req
     auditLogService.log(req.user, 'team.create', 'team', team.id, { name });
     res.status(201).json(team);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -43,7 +51,7 @@ router.get('/teams', authMiddleware, apiRateLimiter, (req, res) => {
     `).all(...(all ? [] : [req.user.id]));
     res.json(teams);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -73,7 +81,7 @@ router.get('/teams/:id', authMiddleware, apiRateLimiter, (req, res) => {
 
     res.json(team);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -94,7 +102,7 @@ router.patch('/teams/:id', authMiddleware, requireRole('admin'), apiRateLimiter,
     auditLogService.log(req.user, 'team.update', 'team', team.id, { updates });
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -107,7 +115,7 @@ router.delete('/teams/:id', authMiddleware, requireRole('admin'), apiRateLimiter
     auditLogService.log(req.user, 'team.delete', 'team', team.id, { name: team.name });
     res.json({ message: 'Team deleted' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -130,7 +138,7 @@ router.post('/teams/:id/members', authMiddleware, requireRole('admin'), apiRateL
     auditLogService.log(req.user, 'team.add_member', 'team', team.id, { user_id, username: user.username });
     res.status(201).json({ message: 'Member added' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -141,7 +149,7 @@ router.delete('/teams/:id/members/:userId', authMiddleware, requireRole('admin')
     auditLogService.log(req.user, 'team.remove_member', 'team', req.params.id, { user_id: req.params.userId });
     res.json({ message: 'Member removed' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -158,7 +166,7 @@ router.post('/teams/:id/projects', authMiddleware, requireRole('admin'), apiRate
     auditLogService.log(req.user, 'team.add_project', 'team', team.id, { project_id, project_name: project.name });
     res.status(201).json({ message: 'Project added' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 
@@ -169,7 +177,7 @@ router.delete('/teams/:id/projects/:projectId', authMiddleware, requireRole('adm
     auditLogService.log(req.user, 'team.remove_project', 'team', req.params.id, { project_id: req.params.projectId });
     res.json({ message: 'Project removed' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 });
 

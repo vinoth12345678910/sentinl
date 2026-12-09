@@ -99,7 +99,9 @@ const frontendOut = path.join(__dirname, '..', 'frontend', 'out');
 // Serve Next.js static assets
 app.use('/_next', express.static(path.join(frontendOut, '_next')));
 app.use('/styles', express.static(path.join(frontendOut, 'styles')));
-app.get('/tailwind.css', (req, res) => res.sendFile(path.join(frontendOut, 'tailwind.css')));
+// No icon is shipped. Answering "no content" keeps browsers from logging a 404 error on their first visit.
+app.get('/favicon.ico', (req, res) => res.status(204).end());
+app.get('/tailwind.css',(req, res) => res.sendFile(path.join(frontendOut, 'tailwind.css')));
 
 // Dashboard pages
 app.get('/dashboard', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard.html')));
@@ -146,6 +148,13 @@ app.get('/', (req, res) => res.sendFile(path.join(frontendOut, 'index.html')));
 app.use((err, req, res, next) => {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ message: 'Request body too large' });
+  }
+  // A body the caller sent badly (not JSON, wrong encoding) is the caller's mistake: 400, not a server error.
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ message: 'The request body is not valid JSON' });
+  }
+  if (typeof err.type === 'string' && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ message: 'The request body could not be read' });
   }
   console.error('Unhandled error:', err);
   res.status(500).json({ message: 'Internal server error' });

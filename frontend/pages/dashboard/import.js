@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import api from '@/lib/api'
-import { useGuard } from '@/lib/AuthContext'
+import { useGuard, useAuth } from '@/lib/AuthContext'
 
 const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }]
 const FIELDS = [
@@ -27,6 +27,7 @@ const FINAL = ['SUCCESS', 'FAILED', 'CANCELLED']
 
 export default function ImportPage() {
   useGuard()
+  const { refreshAccess } = useAuth()
   const router = useRouter()
   const [repos, setRepos] = useState(null)
   const [notConnected, setNotConnected] = useState(false)
@@ -72,6 +73,7 @@ export default function ImportPage() {
         container_port: parseInt(config.port, 10) || 3000,
         health_path: config.health_path.trim() || '/health',
       })
+      refreshAccess() // the new app must show up in this person's permissions, or its page opens read-only
       const id = res?.app?.deployment_id
       const hook = res?.webhook
       if (hook && !hook.registered && hook.message) toast.message('Pushes will not deploy by themselves yet', { description: hook.message, duration: 12000 })
